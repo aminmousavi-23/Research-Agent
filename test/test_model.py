@@ -1,6 +1,6 @@
 ﻿from pydantic import ValidationError
 
-from research_agent.application.policies import ResearchRunLimits
+from application.policies import ResearchRunLimits
 from research_agent.domain.models import ResearchRequest
 
 
