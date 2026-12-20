@@ -1,7 +1,9 @@
-﻿from typing import Protocol
+from typing import Protocol
+
 from pydantic import HttpUrl
-from .models import SearchResponse, SourceDocument
+
 from .llm import LLMRequest, LLMResponse
+from .models import SearchResponse, SourceDocument
 
 
 class SearchProvider(Protocol):
@@ -15,16 +17,10 @@ class SearchProvider(Protocol):
 
 
 class PageReader(Protocol):
-    async def read(
-            self,
-            url: HttpUrl,
-    ) -> SourceDocument:
+    async def read(self, url: HttpUrl) -> SourceDocument:
         ...
 
 
 class LLMProvider(Protocol):
-    async def generate(
-        self,
-        request: LLMRequest,
-    ) -> LLMResponse:
+    async def generate(self, request: LLMRequest) -> LLMResponse:
         ...

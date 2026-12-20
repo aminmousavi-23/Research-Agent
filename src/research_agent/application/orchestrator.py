@@ -1,10 +1,7 @@
-﻿import asyncio
+import asyncio
 from typing import Protocol
-from ..domain.models import (
-    ResearchReport,
-    ResearchRequest,
-    ResearchStatus,
-)
+
+from ..domain.models import ResearchReport, ResearchRequest, ResearchStatus
 from .policies import ResearchRunLimits
 from .state import ResearchState
 
@@ -35,15 +32,9 @@ class ResearchOrchestrator:
         self._agent = agent
         self._limits = limits
 
-    async def run(
-            self,
-            request: ResearchRequest,
-    ) -> ResearchReport:
+    async def run(self, request: ResearchRequest) -> ResearchReport:
         initial_state = self._create_initial_state(request)
-
-        timeout_scope = asyncio.timeout(
-            self._limits.max_execution_seconds
-        )
+        timeout_scope = asyncio.timeout(self._limits.max_execution_seconds)
 
         try:
             async with timeout_scope:
@@ -51,21 +42,17 @@ class ResearchOrchestrator:
                     initial_state,
                     limits=self._limits,
                 )
-
         except TimeoutError:
+            # Preserve provider-level TimeoutError; only handle this scope's timeout.
             if not timeout_scope.expired():
                 raise
-
             return self._create_timeout_report()
 
         return self._extract_report(final_state)
 
     # region State Initialization
 
-    def _create_initial_state(
-            self,
-            request: ResearchRequest,
-    ) -> ResearchState:
+    def _create_initial_state(self, request: ResearchRequest) -> ResearchState:
         return ResearchState(
             request=request,
             search_queries=[],
@@ -82,18 +69,12 @@ class ResearchOrchestrator:
     def _create_timeout_report(self) -> ResearchReport:
         return ResearchReport(
             status=ResearchStatus.INCOMPLETE,
-            summary=(
-                "Research could not be completed "
-                "within the time limit."
-            ),
+            summary="Research could not be completed within the time limit.",
             findings=[],
             sources=[],
             limitations=[
-                (
-                    "The maximum execution time of "
-                    f"{self._limits.max_execution_seconds} "
-                    "seconds was exceeded."
-                )
+                "The maximum execution time of "
+                f"{self._limits.max_execution_seconds} seconds was exceeded."
             ],
         )
 
@@ -101,22 +82,14 @@ class ResearchOrchestrator:
 
     # region Result Validation
 
-    def _extract_report(
-            self,
-            state: ResearchState,
-    ) -> ResearchReport:
+    def _extract_report(self, state: ResearchState) -> ResearchReport:
         report = state.get("final_report")
-
         if report is None:
             raise RuntimeError(
                 "Agent completed without producing a final report."
             )
-
         if not isinstance(report, ResearchReport):
-            raise TypeError(
-                "Agent returned an invalid final_report type."
-            )
-
+            raise TypeError("Agent returned an invalid final_report type.")
         return report
 
     # endregion
