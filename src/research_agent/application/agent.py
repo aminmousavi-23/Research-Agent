@@ -58,6 +58,7 @@ class ResearchAgent:
                     LLMMessage(
                         role=LLMRole.TOOL,
                         tool_call_id=tool_call.id,
+                        tool_name=tool_call.name,
                         content=result,
                     )
                 )

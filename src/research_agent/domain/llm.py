@@ -48,23 +48,56 @@ class LLMMessage(DomainModel):
     content: str | None = None
     tool_calls: list[ToolCall] = Field(default_factory=list)
     tool_call_id: str | None = None
+    tool_name: str | None = None
 
     @model_validator(mode="after")
     def validate_message(self) -> "LLMMessage":
+
         if self.role == LLMRole.TOOL:
+
             if not self.tool_call_id:
-                raise ValueError("Tool messages require a tool_call_id.")
+                raise ValueError(
+                    "Tool messages require a tool_call_id."
+                )
+
+            if not self.tool_name:
+                raise ValueError(
+                    "Tool messages require a tool_name."
+                )
+
             if self.tool_calls:
-                raise ValueError("Tool messages cannot contain tool_calls.")
+                raise ValueError(
+                    "Tool messages cannot contain tool_calls."
+                )
+
             if self.content is None:
-                raise ValueError("Tool messages require content.")
+                raise ValueError(
+                    "Tool messages require content."
+                )
+
         else:
+
             if self.tool_call_id is not None:
-                raise ValueError("Only tool messages can contain tool_call_id.")
+                raise ValueError(
+                    "Only tool messages can contain tool_call_id."
+                )
+
+            if self.tool_name is not None:
+                raise ValueError(
+                    "Only tool messages can contain tool_name."
+                )
+
             if self.role != LLMRole.ASSISTANT and self.tool_calls:
-                raise ValueError("Only assistant messages can contain tool_calls.")
+                raise ValueError(
+                    "Only assistant messages can contain tool_calls."
+                )
+
             if self.content is None and not self.tool_calls:
-                raise ValueError("A message must contain content or tool_calls.")
+                raise ValueError(
+                    "A message must contain content or tool_calls."
+                )
+
+        return self
         return self
 
 

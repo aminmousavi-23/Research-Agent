@@ -198,6 +198,11 @@ class ResearchAgentTests(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertEqual(
+            tool_messages[0].tool_name,
+            "search_web",
+        )
+
+        self.assertEqual(
             tool_messages[0].content,
             "Found two relevant sources about Agentic AI.",
         )
