@@ -1,33 +1,14 @@
-from typing import Protocol
-
 from pydantic import ValidationError
-
 from ..domain.contracts import LLMProvider
 from ..domain.llm import (
     LLMMessage,
     LLMRequest,
-    LLMRole,
-    ToolCall,
-    ToolDefinition,
+    LLMRole
 )
 from ..domain.models import ResearchReport, ResearchStatus
+from .tools import ToolDispatcher
 from .policies import ResearchRunLimits
 from .state import ResearchState
-
-
-# region Tool Dispatcher Contract
-
-class ToolDispatcher(Protocol):
-    @property
-    def definitions(self) -> list[ToolDefinition]:
-        ...
-
-    async def execute(self, tool_call: ToolCall) -> str:
-        ...
-
-
-# endregion
-
 
 # region Research Agent
 
