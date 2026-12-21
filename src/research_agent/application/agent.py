@@ -6,15 +6,19 @@ from pydantic import ValidationError
 from ..domain.contracts import LLMProvider
 from ..domain.llm import LLMMessage, LLMRequest, LLMRole, ToolCall
 from ..domain.models import (
+    EvidenceAssessment,
+    EvidenceStatus,
     ResearchReport,
     ResearchStatus,
     SearchResponse,
+    UncertaintyDecision,
 )
 from .policies import (
     AgentStopReason,
     ResearchRunLimits,
     RetryPolicy,
     SelfCorrectionPolicy,
+    UncertaintyPolicy,
 )
 from .state import ResearchState
 from .tools import RetryableToolError, ToolDispatcher
@@ -29,6 +33,7 @@ class ResearchAgent:
         tool_dispatcher: ToolDispatcher,
         retry_policy: RetryPolicy | None = None,
         self_correction_policy: SelfCorrectionPolicy | None = None,
+        uncertainty_policy: UncertaintyPolicy | None = None,
     ) -> None:
         self._llm = llm
         self._tool_dispatcher = tool_dispatcher
@@ -36,6 +41,7 @@ class ResearchAgent:
         self._self_correction_policy = (
             self_correction_policy or SelfCorrectionPolicy()
         )
+        self._uncertainty_policy = uncertainty_policy or UncertaintyPolicy()
 
     async def run(
         self,
@@ -46,11 +52,15 @@ class ResearchAgent:
         messages = self._create_initial_messages(state)
         state.setdefault("search_queries", [])
         state.setdefault("search_results", [])
+        state.setdefault("documents", [])
+        state.setdefault("evidence", [])
         state.setdefault("search_call_count", 0)
         state.setdefault("tool_attempt_count", 0)
         state.setdefault("tool_retry_count", 0)
         state.setdefault("correction_attempt_count", 0)
         state.setdefault("correction_succeeded", False)
+        state.setdefault("uncertainty_retrieval_count", 0)
+        state.setdefault("evidence_assessment", None)
         # Derive this counter from the source collection to avoid stale state.
         state["source_count"] = self._count_unique_sources(state)
 
@@ -74,15 +84,93 @@ class ResearchAgent:
                     state=state,
                     limits=limits,
                 )
-                state["final_report"] = report
-                state["status"] = report.status
                 state["correction_succeeded"] = correction_succeeded
-                state["stop_reason"] = (
-                    AgentStopReason.FINAL_RESPONSE
-                    if validation_succeeded
-                    else AgentStopReason.CORRECTION_EXHAUSTED
+
+                if not validation_succeeded:
+                    return self._finish(
+                        state,
+                        report,
+                        AgentStopReason.CORRECTION_EXHAUSTED,
+                    )
+
+                state["evidence_assessment"] = report.uncertainty
+                decision = report.uncertainty.decision
+
+                if decision == UncertaintyDecision.RETRIEVE_MORE:
+                    can_retrieve = self._can_retrieve_more(
+                        state=state,
+                        limits=limits,
+                        current_iteration=iteration,
+                    )
+                    if can_retrieve:
+                        state["uncertainty_retrieval_count"] += 1
+                        suggested_queries = report.uncertainty.suggested_queries[
+                            : self._uncertainty_policy.max_suggested_queries
+                        ]
+                        messages.append(
+                            LLMMessage(
+                                role=LLMRole.USER,
+                                content=(
+                                    "The evidence assessment indicates that more research is "
+                                    "required. Continue the research using the available search "
+                                    "tools. Prioritize these suggested queries: "
+                                    f"{json.dumps(suggested_queries, ensure_ascii=False)}. "
+                                    "Do not repeat queries already attempted. Reassess the "
+                                    "evidence before producing the final ResearchReport."
+                                ),
+                            )
+                        )
+                        continue
+
+                    report = self._apply_retrieval_exhaustion_fallback(
+                        report,
+                        state,
+                    )
+                    stop_reason = (
+                        AgentStopReason.RETRIEVAL_UNAVAILABLE
+                        if not self._has_search_tool()
+                        else AgentStopReason.RETRIEVAL_BUDGET_EXHAUSTED
+                    )
+                    return self._finish(state, report, stop_reason)
+
+                if decision == UncertaintyDecision.ASK_USER:
+                    report.status = ResearchStatus.INCOMPLETE
+                    report.limitations.append(
+                        "Clarification required: "
+                        f"{report.uncertainty.clarification_question}"
+                    )
+                    return self._finish(
+                        state,
+                        report,
+                        AgentStopReason.CLARIFICATION_REQUIRED,
+                    )
+
+                if decision == UncertaintyDecision.ABSTAIN:
+                    report.status = ResearchStatus.INCOMPLETE
+                    report.summary = (
+                        "A reliable answer cannot be provided from the available evidence."
+                    )
+                    report.findings = []
+                    report.limitations.append(report.uncertainty.rationale)
+                    return self._finish(
+                        state,
+                        report,
+                        AgentStopReason.ABSTAINED,
+                    )
+
+                if decision == UncertaintyDecision.QUALIFY:
+                    report.limitations.append(report.uncertainty.rationale)
+                    return self._finish(
+                        state,
+                        report,
+                        AgentStopReason.QUALIFIED_RESPONSE,
+                    )
+
+                return self._finish(
+                    state,
+                    report,
+                    AgentStopReason.FINAL_RESPONSE,
                 )
-                return state
 
             # Do not execute tools when no model iteration remains to observe them.
             if iteration + 1 >= limits.max_iterations:
@@ -106,9 +194,79 @@ class ResearchAgent:
         report = self._create_incomplete_report(
             reason="The agent reached its maximum iteration limit."
         )
+        return self._finish(state, report, AgentStopReason.MAX_ITERATIONS)
+
+    def _has_search_tool(self) -> bool:
+        return any(
+            self._tool_dispatcher.is_search_tool(definition.name)
+            for definition in self._tool_dispatcher.definitions
+        )
+
+    def _can_retrieve_more(
+        self,
+        *,
+        state: ResearchState,
+        limits: ResearchRunLimits,
+        current_iteration: int,
+    ) -> bool:
+        return (
+            self._has_search_tool()
+            and state["uncertainty_retrieval_count"]
+            < self._uncertainty_policy.max_retrieval_rounds
+            and state["search_call_count"] < limits.max_search_calls
+            and state["source_count"] < limits.max_sources
+            and current_iteration + 1 < limits.max_iterations
+        )
+
+    def _apply_retrieval_exhaustion_fallback(
+        self,
+        report: ResearchReport,
+        state: ResearchState,
+    ) -> ResearchReport:
+        """Downgrade retrieval to qualify only when findings cite collected sources."""
+        collected_source_ids = {
+            result.source_id for result in state.get("search_results", [])
+        }
+        report_source_ids = {source.source_id for source in report.sources}
+        accepted_source_ids = collected_source_ids.intersection(report_source_ids)
+        has_cited_findings = any(
+            citation.source_id in accepted_source_ids
+            for finding in report.findings
+            for citation in finding.citations
+        )
+
+        if has_cited_findings:
+            report.uncertainty.decision = UncertaintyDecision.QUALIFY
+            report.status = ResearchStatus.COMPLETED
+            report.limitations.append(
+                "Additional retrieval was requested, but the configured retrieval "
+                "budget was exhausted. Treat this answer as partial."
+            )
+        else:
+            report.uncertainty.decision = UncertaintyDecision.ABSTAIN
+            report.status = ResearchStatus.INCOMPLETE
+            report.summary = (
+                "A reliable answer cannot be provided because the retrieval budget "
+                "was exhausted before sufficient evidence was collected."
+            )
+            report.findings = []
+            report.limitations.append(
+                "Additional retrieval was requested, but no sufficiently cited "
+                "findings were available before the retrieval budget was exhausted."
+            )
+
+        return report
+
+    @staticmethod
+    def _finish(
+        state: ResearchState,
+        report: ResearchReport,
+        stop_reason: AgentStopReason,
+    ) -> ResearchState:
         state["final_report"] = report
         state["status"] = report.status
-        state["stop_reason"] = AgentStopReason.MAX_ITERATIONS
+        state["stop_reason"] = stop_reason
+        state["evidence_assessment"] = report.uncertainty
         return state
 
     # endregion
@@ -272,10 +430,18 @@ class ResearchAgent:
                 "You are a research agent. "
                 "Use the available tools to gather reliable evidence. "
                 "Do not invent sources or citations. "
-                "If evidence is insufficient, report the limitations. "
-                "When research is complete, return a valid JSON object "
-                "matching the ResearchReport schema. "
-                "Do not wrap the JSON in Markdown code fences. "
+                "Assess evidence explicitly before answering. Distinguish sufficient, "
+                "insufficient, missing, conflicting, and ambiguous evidence. Never "
+                "treat the number of search results alone as proof of sufficiency. "
+                "Set uncertainty.status to one of sufficient, insufficient, conflicting, "
+                "ambiguous, or missing. Choose exactly one uncertainty.decision: answer, "
+                "retrieve_more, qualify, ask_user, or abstain. Use retrieve_more only when you can "
+                "provide concrete suggested_queries; use ask_user only when a specific "
+                "clarification_question is necessary. If evidence is insufficient and "
+                "further retrieval is unlikely to help, abstain. Do not invent sources, "
+                "quotes, or citations. When research is complete, return a valid JSON "
+                "object matching the ResearchReport schema, including its uncertainty "
+                "assessment. Do not wrap the JSON in Markdown code fences. "
                 f"Write the report in {request.preferred_language}."
             ),
         )
@@ -390,6 +556,11 @@ class ResearchAgent:
             findings=[],
             sources=[],
             limitations=[reason],
+            uncertainty=EvidenceAssessment(
+                status=EvidenceStatus.MISSING,
+                decision=UncertaintyDecision.ABSTAIN,
+                rationale=reason,
+            ),
         )
 
     # endregion

@@ -5,6 +5,11 @@ from pydantic import BaseModel, ConfigDict, Field
 
 class AgentStopReason(StrEnum):
     FINAL_RESPONSE = "final_response"
+    QUALIFIED_RESPONSE = "qualified_response"
+    CLARIFICATION_REQUIRED = "clarification_required"
+    ABSTAINED = "abstained"
+    RETRIEVAL_BUDGET_EXHAUSTED = "retrieval_budget_exhausted"
+    RETRIEVAL_UNAVAILABLE = "retrieval_unavailable"
     MAX_ITERATIONS = "max_iterations"
     CORRECTION_EXHAUSTED = "correction_exhausted"
 
@@ -36,3 +41,12 @@ class SelfCorrectionPolicy(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     max_attempts: int = Field(default=2, ge=0)
+
+
+class UncertaintyPolicy(BaseModel):
+    """Bounds model-directed retrieval when evidence is insufficient."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    max_retrieval_rounds: int = Field(default=2, ge=0)
+    max_suggested_queries: int = Field(default=3, gt=0)

@@ -33,13 +33,13 @@ src/research_agent/
   application/
     agent.py          # Framework-free bounded ReAct loop
     orchestrator.py   # Request entry point and overall execution timeout
-    policies.py       # Per-run limits, stop reasons, and retry policy
+    policies.py       # Run limits, stop reasons, retry, correction, uncertainty policies
     state.py          # Typed research state and execution counters
     tools.py          # Tool registry, categories, argument validation
   domain/
     contracts.py      # Provider interfaces (Protocols)
     llm.py            # Provider-neutral LLM message/tool models
-    models.py         # Research domain models
+    models.py         # Research domain models and evidence assessment contract
   main.py             # Reserved for the future composition root / CLI
 
 test/
@@ -86,3 +86,27 @@ project still needs concrete provider implementations and composition wiring.
 ## Self-Correction
 
 The agent validates the model's final response against the `ResearchReport` Pydantic schema. If the response is empty or invalid, it can request a corrected JSON response using bounded validation feedback. Correction attempts are limited by both `SelfCorrectionPolicy.max_attempts` and the remaining `ResearchRunLimits.max_iterations` budget. Tool calls are not executed during this correction phase. If correction is exhausted, the agent returns an `INCOMPLETE` report and records `CORRECTION_EXHAUSTED` as the stop reason.
+
+
+## Uncertainty Handling
+
+Every `ResearchReport` must include an `uncertainty` assessment with:
+
+- `status`: `sufficient`, `insufficient`, `conflicting`, `ambiguous`, or `missing`.
+- `decision`: `answer`, `retrieve_more`, `qualify`, `ask_user`, or `abstain`.
+- `rationale`: a concise explanation for the assessment.
+- `missing_information`: information gaps, when known.
+- `suggested_queries`: required when the decision is `retrieve_more`.
+- `clarification_question`: required when the decision is `ask_user`.
+
+The agent handles decisions as follows:
+
+- `answer`: return the report as completed. The schema requires `sufficient` evidence status.
+- `retrieve_more`: continue the ReAct loop with bounded suggested queries, if a search tool and all run budgets remain available.
+- `qualify`: return the report with its uncertainty rationale added to limitations.
+- `ask_user`: return an incomplete report containing the clarification question in limitations. The caller must present that question and start a new run with the clarified request.
+- `abstain`: return an incomplete report and remove findings to avoid presenting unsupported conclusions.
+
+`UncertaintyPolicy.max_retrieval_rounds` bounds model-directed retrieval rounds. Existing `max_iterations`, `max_search_calls`, `max_sources`, and `max_execution_seconds` remain hard execution limits. If retrieval is requested after a relevant budget is exhausted, the agent downgrades to a qualified partial answer only when cited findings exist; otherwise it abstains. If no search tool is registered, the stop reason is `retrieval_unavailable`.
+
+**Important limitation:** this milestone implements a structured, model-reported assessment and bounded control flow. It does not independently prove that evidence is accurate or sufficient. The current project stores search-result metadata/snippets, but concrete page reading and evidence extraction are not implemented yet. `Pydantic` validation guarantees that the returned data conforms to the declared schema; it does not establish factual truth.

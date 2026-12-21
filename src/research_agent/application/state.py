@@ -2,6 +2,7 @@ from typing import Required, TypedDict
 
 from .policies import AgentStopReason
 from ..domain.models import (
+    EvidenceAssessment,
     ResearchEvidence,
     ResearchReport,
     ResearchRequest,
@@ -23,6 +24,8 @@ class ResearchState(TypedDict, total=False):
     tool_retry_count: int
     correction_attempt_count: int
     correction_succeeded: bool
+    uncertainty_retrieval_count: int
+    evidence_assessment: EvidenceAssessment | None
     source_count: int
     stop_reason: AgentStopReason | None
     status: ResearchStatus

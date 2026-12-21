@@ -14,10 +14,13 @@ from research_agent.domain.llm import (
     ToolDefinition,
 )
 from research_agent.domain.models import (
+    EvidenceAssessment,
+    EvidenceStatus,
     ResearchReport,
     ResearchRequest,
     ResearchStatus,
     SearchResponse,
+    UncertaintyDecision,
     SearchResult,
 )
 
@@ -155,6 +158,11 @@ def create_final_response() -> LLMResponse:
         findings=[],
         sources=[],
         limitations=[],
+        uncertainty=EvidenceAssessment(
+            status=EvidenceStatus.SUFFICIENT,
+            decision=UncertaintyDecision.ANSWER,
+            rationale="The available evidence is sufficient for this test response.",
+        ),
     )
 
     return LLMResponse(

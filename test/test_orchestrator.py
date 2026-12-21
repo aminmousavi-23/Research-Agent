@@ -1,12 +1,15 @@
-﻿import asyncio
+import asyncio
 
 from research_agent.application.orchestrator import ResearchOrchestrator
 from research_agent.application.policies import ResearchRunLimits
 from research_agent.application.state import ResearchState
 from research_agent.domain.models import (
+    EvidenceAssessment,
+    EvidenceStatus,
     ResearchReport,
     ResearchRequest,
     ResearchStatus,
+    UncertaintyDecision,
 )
 
 
@@ -28,6 +31,11 @@ class FakeResearchAgent:
             summary="Research completed successfully.",
             findings=[],
             sources=[],
+            uncertainty=EvidenceAssessment(
+                status=EvidenceStatus.SUFFICIENT,
+                decision=UncertaintyDecision.ANSWER,
+                rationale="The evidence is sufficient for this test response.",
+            ),
         )
 
         return state

@@ -1,7 +1,14 @@
 import asyncio
 from typing import Protocol
 
-from ..domain.models import ResearchReport, ResearchRequest, ResearchStatus
+from ..domain.models import (
+    EvidenceAssessment,
+    EvidenceStatus,
+    ResearchReport,
+    ResearchRequest,
+    ResearchStatus,
+    UncertaintyDecision,
+)
 from .policies import ResearchRunLimits
 from .state import ResearchState
 
@@ -79,6 +86,11 @@ class ResearchOrchestrator:
                 "The maximum execution time of "
                 f"{self._limits.max_execution_seconds} seconds was exceeded."
             ],
+            uncertainty=EvidenceAssessment(
+                status=EvidenceStatus.MISSING,
+                decision=UncertaintyDecision.ABSTAIN,
+                rationale="The research run timed out before evidence could be assessed.",
+            ),
         )
 
     # endregion

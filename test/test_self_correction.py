@@ -9,7 +9,14 @@ from research_agent.application.policies import (
 )
 from research_agent.application.state import ResearchState
 from research_agent.domain.llm import LLMMessage, LLMRequest, LLMResponse, LLMRole
-from research_agent.domain.models import ResearchReport, ResearchRequest, ResearchStatus
+from research_agent.domain.models import (
+    EvidenceAssessment,
+    EvidenceStatus,
+    ResearchReport,
+    ResearchRequest,
+    ResearchStatus,
+    UncertaintyDecision,
+)
 
 
 class FakeLLMProvider:
@@ -42,6 +49,11 @@ def valid_report_json() -> str:
         findings=[],
         sources=[],
         limitations=[],
+        uncertainty=EvidenceAssessment(
+            status=EvidenceStatus.SUFFICIENT,
+            decision=UncertaintyDecision.ANSWER,
+            rationale="The evidence is sufficient for this test response.",
+        ),
     ).model_dump_json()
 
 
@@ -71,6 +83,11 @@ class TestSelfCorrection(unittest.IsolatedAsyncioTestCase):
             findings=[],
             sources=[],
             limitations=["Insufficient evidence."],
+            uncertainty=EvidenceAssessment(
+                status=EvidenceStatus.MISSING,
+                decision=UncertaintyDecision.ABSTAIN,
+                rationale="No supporting evidence is available.",
+            ),
         ).model_dump_json()
         llm = FakeLLMProvider([assistant_response(incomplete_report)])
 
@@ -79,7 +96,7 @@ class TestSelfCorrection(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertEqual(result["status"], ResearchStatus.INCOMPLETE)
-        self.assertEqual(result["stop_reason"], AgentStopReason.FINAL_RESPONSE)
+        self.assertEqual(result["stop_reason"], AgentStopReason.ABSTAINED)
         self.assertEqual(result["correction_attempt_count"], 0)
 
     async def test_invalid_json_is_corrected(self):
