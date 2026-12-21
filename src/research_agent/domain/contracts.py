@@ -6,6 +6,14 @@ from .llm import LLMRequest, LLMResponse
 from .models import SearchResponse, SourceDocument
 
 
+class SearchProviderError(Exception):
+    """An expected search failure that should not be immediately retried."""
+
+
+class TransientSearchError(SearchProviderError):
+    """An expected search failure eligible for the agent's retry policy."""
+
+
 class SearchProvider(Protocol):
     async def search(
             self,
