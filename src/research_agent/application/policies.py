@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field
 class AgentStopReason(StrEnum):
     FINAL_RESPONSE = "final_response"
     MAX_ITERATIONS = "max_iterations"
+    CORRECTION_EXHAUSTED = "correction_exhausted"
 
 
 class ResearchRunLimits(BaseModel):
@@ -27,3 +28,11 @@ class RetryPolicy(BaseModel):
     backoff_multiplier: float = Field(default=2.0, ge=1)
     max_delay_seconds: float = Field(default=5.0, gt=0)
     tool_timeout_seconds: float = Field(default=15.0, gt=0)
+
+
+class SelfCorrectionPolicy(BaseModel):
+    """Bounds attempts to repair an invalid final model response."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    max_attempts: int = Field(default=2, ge=0)

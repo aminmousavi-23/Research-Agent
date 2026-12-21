@@ -21,6 +21,8 @@ class ResearchState(TypedDict, total=False):
     search_call_count: int
     tool_attempt_count: int
     tool_retry_count: int
+    correction_attempt_count: int
+    correction_succeeded: bool
     source_count: int
     stop_reason: AgentStopReason | None
     status: ResearchStatus

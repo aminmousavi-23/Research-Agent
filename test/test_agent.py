@@ -3,7 +3,7 @@ import unittest
 from research_agent.application.agent import (
     ResearchAgent
 )
-from research_agent.application.policies import ResearchRunLimits
+from research_agent.application.policies import ResearchRunLimits, SelfCorrectionPolicy
 from research_agent.application.state import ResearchState
 from research_agent.domain.llm import (
     LLMMessage,
@@ -436,6 +436,7 @@ class ResearchAgentTests(unittest.IsolatedAsyncioTestCase):
         agent = ResearchAgent(
             llm=llm,
             tool_dispatcher=dispatcher,
+            self_correction_policy=SelfCorrectionPolicy(max_attempts=0),
         )
 
         state = create_initial_state()

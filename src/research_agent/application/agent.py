@@ -10,7 +10,12 @@ from ..domain.models import (
     ResearchStatus,
     SearchResponse,
 )
-from .policies import AgentStopReason, ResearchRunLimits, RetryPolicy
+from .policies import (
+    AgentStopReason,
+    ResearchRunLimits,
+    RetryPolicy,
+    SelfCorrectionPolicy,
+)
 from .state import ResearchState
 from .tools import RetryableToolError, ToolDispatcher
 
@@ -23,10 +28,14 @@ class ResearchAgent:
         llm: LLMProvider,
         tool_dispatcher: ToolDispatcher,
         retry_policy: RetryPolicy | None = None,
+        self_correction_policy: SelfCorrectionPolicy | None = None,
     ) -> None:
         self._llm = llm
         self._tool_dispatcher = tool_dispatcher
         self._retry_policy = retry_policy or RetryPolicy()
+        self._self_correction_policy = (
+            self_correction_policy or SelfCorrectionPolicy()
+        )
 
     async def run(
         self,
@@ -40,6 +49,8 @@ class ResearchAgent:
         state.setdefault("search_call_count", 0)
         state.setdefault("tool_attempt_count", 0)
         state.setdefault("tool_retry_count", 0)
+        state.setdefault("correction_attempt_count", 0)
+        state.setdefault("correction_succeeded", False)
         # Derive this counter from the source collection to avoid stale state.
         state["source_count"] = self._count_unique_sources(state)
 
@@ -57,10 +68,20 @@ class ResearchAgent:
             messages.append(assistant_message)
 
             if not assistant_message.tool_calls:
-                report = self._parse_final_report(assistant_message.content)
+                report, correction_succeeded, validation_succeeded = await self._parse_or_correct_final_report(
+                    assistant_message=assistant_message,
+                    messages=messages,
+                    state=state,
+                    limits=limits,
+                )
                 state["final_report"] = report
                 state["status"] = report.status
-                state["stop_reason"] = AgentStopReason.FINAL_RESPONSE
+                state["correction_succeeded"] = correction_succeeded
+                state["stop_reason"] = (
+                    AgentStopReason.FINAL_RESPONSE
+                    if validation_succeeded
+                    else AgentStopReason.CORRECTION_EXHAUSTED
+                )
                 return state
 
             # Do not execute tools when no model iteration remains to observe them.
@@ -268,18 +289,99 @@ class ResearchAgent:
 
     # region Final Report Handling
 
-    def _parse_final_report(self, content: str | None) -> ResearchReport:
-        if content is None:
-            return self._create_incomplete_report(
-                reason="The model returned an empty final response."
+    async def _parse_or_correct_final_report(
+        self,
+        *,
+        assistant_message: LLMMessage,
+        messages: list[LLMMessage],
+        state: ResearchState,
+        limits: ResearchRunLimits,
+    ) -> tuple[ResearchReport, bool, bool]:
+        """Validate the final report and request bounded format corrections."""
+        report, validation_feedback = self._validate_final_report(
+            assistant_message.content
+        )
+        if report is not None:
+            return report, False, True
+
+        policy_attempts = self._self_correction_policy.max_attempts
+        remaining_iterations = max(
+            0, limits.max_iterations - state["iteration_count"]
+        )
+        allowed_attempts = min(policy_attempts, remaining_iterations)
+
+        for _ in range(allowed_attempts):
+            state["correction_attempt_count"] += 1
+            messages.append(
+                LLMMessage(
+                    role=LLMRole.USER,
+                    content=(
+                        "Your previous final response did not satisfy the required "
+                        "ResearchReport JSON contract. Correct the response using "
+                        "the validation feedback below. Return only one valid JSON "
+                        "object matching the ResearchReport schema. Do not call tools, "
+                        "do not use Markdown fences, and do not add commentary.\n\n"
+                        f"Validation feedback: {validation_feedback}"
+                    ),
+                )
             )
 
-        try:
-            return ResearchReport.model_validate_json(content)
-        except ValidationError:
-            return self._create_incomplete_report(
-                reason="The model returned an invalid ResearchReport JSON payload."
+            state["iteration_count"] += 1
+            correction_response = await self._llm.generate(
+                LLMRequest(
+                    messages=messages,
+                    tools=self._tool_dispatcher.definitions,
+                )
             )
+            correction_message = correction_response.message
+
+            if correction_message.tool_calls:
+                # Do not append an assistant tool-call message without matching
+                # tool results; that would leave an invalid provider conversation.
+                validation_feedback = (
+                    "The correction response attempted to call tools. "
+                    "Tool calls are not allowed during final-response correction."
+                )
+                continue
+
+            messages.append(correction_message)
+            report, validation_feedback = self._validate_final_report(
+                correction_message.content
+            )
+            if report is not None:
+                return report, True, True
+
+        return (
+            self._create_incomplete_report(
+                reason=(
+                    "The model could not produce a valid ResearchReport after "
+                    f"{state['correction_attempt_count']} correction attempts. "
+                    f"Last validation feedback: {validation_feedback}"
+                )
+            ),
+            False,
+            False,
+        )
+
+    def _validate_final_report(
+        self,
+        content: str | None,
+    ) -> tuple[ResearchReport | None, str]:
+        if content is None or not content.strip():
+            return None, "The final response content is empty."
+
+        try:
+            return ResearchReport.model_validate_json(content), ""
+        except ValidationError as exc:
+            errors = [
+                {
+                    "location": list(error["loc"]),
+                    "type": error["type"],
+                    "message": error["msg"],
+                }
+                for error in exc.errors(include_input=False, include_url=False)[:5]
+            ]
+            return None, json.dumps(errors, ensure_ascii=False)
 
     def _create_incomplete_report(self, *, reason: str) -> ResearchReport:
         return ResearchReport(

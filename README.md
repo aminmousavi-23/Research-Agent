@@ -81,3 +81,8 @@ indicates that the source budget truncated or exhausted the accepted results.
 
 Passing the tests does not mean that end-to-end web research is available yet; the
 project still needs concrete provider implementations and composition wiring.
+
+
+## Self-Correction
+
+The agent validates the model's final response against the `ResearchReport` Pydantic schema. If the response is empty or invalid, it can request a corrected JSON response using bounded validation feedback. Correction attempts are limited by both `SelfCorrectionPolicy.max_attempts` and the remaining `ResearchRunLimits.max_iterations` budget. Tool calls are not executed during this correction phase. If correction is exhausted, the agent returns an `INCOMPLETE` report and records `CORRECTION_EXHAUSTED` as the stop reason.
