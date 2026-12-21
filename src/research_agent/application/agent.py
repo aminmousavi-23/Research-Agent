@@ -1,3 +1,4 @@
+import asyncio
 import json
 
 from pydantic import ValidationError
@@ -9,9 +10,9 @@ from ..domain.models import (
     ResearchStatus,
     SearchResponse,
 )
-from .policies import AgentStopReason, ResearchRunLimits
+from .policies import AgentStopReason, ResearchRunLimits, RetryPolicy
 from .state import ResearchState
-from .tools import ToolDispatcher
+from .tools import RetryableToolError, ToolDispatcher
 
 
 # region Research Agent
@@ -21,9 +22,11 @@ class ResearchAgent:
         self,
         llm: LLMProvider,
         tool_dispatcher: ToolDispatcher,
+        retry_policy: RetryPolicy | None = None,
     ) -> None:
         self._llm = llm
         self._tool_dispatcher = tool_dispatcher
+        self._retry_policy = retry_policy or RetryPolicy()
 
     async def run(
         self,
@@ -35,6 +38,8 @@ class ResearchAgent:
         state.setdefault("search_queries", [])
         state.setdefault("search_results", [])
         state.setdefault("search_call_count", 0)
+        state.setdefault("tool_attempt_count", 0)
+        state.setdefault("tool_retry_count", 0)
         # Derive this counter from the source collection to avoid stale state.
         state["source_count"] = self._count_unique_sources(state)
 
@@ -97,7 +102,7 @@ class ResearchAgent:
         limits: ResearchRunLimits,
     ) -> str:
         if not self._tool_dispatcher.is_search_tool(tool_call.name):
-            return await self._tool_dispatcher.execute(tool_call)
+            return await self._execute_with_retry(tool_call, state)
 
         if state["search_call_count"] >= limits.max_search_calls:
             return self._tool_dispatcher.error_result(
@@ -120,8 +125,47 @@ class ResearchAgent:
         # Count dispatched search attempts, including invalid arguments/errors,
         # so repeated malformed calls cannot bypass the search budget.
         state["search_call_count"] += 1
-        raw_result = await self._tool_dispatcher.execute(tool_call)
+        raw_result = await self._execute_with_retry(tool_call, state)
         return self._accept_search_result(raw_result, state, limits)
+
+    async def _execute_with_retry(
+        self,
+        tool_call: ToolCall,
+        state: ResearchState,
+    ) -> str:
+        """Execute a tool with bounded retries for explicitly transient failures."""
+        policy = self._retry_policy
+        delay = min(
+            policy.initial_delay_seconds,
+            policy.max_delay_seconds,
+        )
+
+        for attempt in range(policy.max_retries + 1):
+            state["tool_attempt_count"] += 1
+            try:
+                return await asyncio.wait_for(
+                    self._tool_dispatcher.execute(tool_call),
+                    timeout=policy.tool_timeout_seconds,
+                )
+            except (RetryableToolError, TimeoutError, ConnectionError) as exc:
+                if attempt >= policy.max_retries:
+                    return self._tool_dispatcher.error_result(
+                        error_type="tool_retry_exhausted",
+                        message=(
+                            f"Tool '{tool_call.name}' failed after "
+                            f"{attempt + 1} attempts: {type(exc).__name__}."
+                        ),
+                    )
+
+                state["tool_retry_count"] += 1
+                if delay > 0:
+                    await asyncio.sleep(delay)
+                delay = min(
+                    delay * policy.backoff_multiplier,
+                    policy.max_delay_seconds,
+                )
+
+        raise RuntimeError("Unreachable retry state.")
 
     def _accept_search_result(
         self,

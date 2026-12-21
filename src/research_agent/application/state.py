@@ -19,6 +19,8 @@ class ResearchState(TypedDict, total=False):
     evidence: list[ResearchEvidence]
     iteration_count: int
     search_call_count: int
+    tool_attempt_count: int
+    tool_retry_count: int
     source_count: int
     stop_reason: AgentStopReason | None
     status: ResearchStatus

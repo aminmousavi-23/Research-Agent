@@ -33,8 +33,8 @@ src/research_agent/
   application/
     agent.py          # Framework-free bounded ReAct loop
     orchestrator.py   # Request entry point and overall execution timeout
-    policies.py       # Per-run limits and stop reasons
-    state.py          # Typed research state and budget counters
+    policies.py       # Per-run limits, stop reasons, and retry policy
+    state.py          # Typed research state and execution counters
     tools.py          # Tool registry, categories, argument validation
   domain/
     contracts.py      # Provider interfaces (Protocols)
@@ -57,8 +57,14 @@ test/
 - `max_sources` bounds the number of unique `SearchResult` items accepted into state.
   Duplicate `source_id` values do not consume additional capacity.
 - `max_execution_seconds` bounds the complete orchestrated run.
-- `ResearchState` records iteration, search-call, and unique-source counters, plus
-  the terminal `AgentStopReason`.
+- `ResearchState` records iteration, search-call, unique-source, tool-attempt, and
+  tool-retry counters, plus the terminal `AgentStopReason`.
+- Tool execution retries only explicitly transient failures (`RetryableToolError`,
+  connection failures, and timeouts). `RetryPolicy` bounds retries, exponential
+  backoff, and each individual tool attempt timeout.
+- Invalid tool arguments and unknown-tool results are structured responses, not
+  exceptions, so they are not retried. Unexpected programming errors are allowed
+  to propagate rather than being silently retried.
 
 Tools must declare `category` as `ToolCategory.SEARCH` or `ToolCategory.OTHER`.
 A search tool must return a JSON string that validates as `SearchResponse`; malformed
@@ -71,7 +77,7 @@ indicates that the source budget truncated or exhausted the accepted results.
 - Concrete web search provider and page reader
 - Evidence collection, citation integrity checks, and research reflection
 - CLI composition in `main.py`
-- Provider/tool failure recovery, retry and backoff
+- Provider failure recovery and provider-level retry policy
 
 Passing the tests does not mean that end-to-end web research is available yet; the
 project still needs concrete provider implementations and composition wiring.

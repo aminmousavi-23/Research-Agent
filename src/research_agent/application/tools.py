@@ -9,6 +9,10 @@ from ..domain.llm import ToolCall, ToolDefinition
 ArgumentsT = TypeVar("ArgumentsT", bound=BaseModel)
 
 
+class RetryableToolError(Exception):
+    """Raised by a tool adapter when a failure may succeed on retry."""
+
+
 class ToolCategory(StrEnum):
     SEARCH = "search"
     OTHER = "other"
