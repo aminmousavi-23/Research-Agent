@@ -33,8 +33,9 @@ src/research_agent/
   application/
     agent.py          # Framework-free bounded ReAct loop
     orchestrator.py   # Request entry point and overall execution timeout
-    policies.py       # Per-run limits
-    state.py          # Typed research state
+    policies.py       # Per-run limits and stop reasons
+    state.py          # Typed research state and budget counters
+    tools.py          # Tool registry, categories, argument validation
   domain/
     contracts.py      # Provider interfaces (Protocols)
     llm.py            # Provider-neutral LLM message/tool models
@@ -48,14 +49,29 @@ test/
   test_orchestrator.py
 ```
 
+## Current stop-condition behavior
+
+- `max_iterations` bounds the number of LLM iterations.
+- `max_search_calls` bounds dispatched search-tool attempts. Invalid search arguments
+  also consume a call, preventing malformed repeated requests from bypassing the budget.
+- `max_sources` bounds the number of unique `SearchResult` items accepted into state.
+  Duplicate `source_id` values do not consume additional capacity.
+- `max_execution_seconds` bounds the complete orchestrated run.
+- `ResearchState` records iteration, search-call, and unique-source counters, plus
+  the terminal `AgentStopReason`.
+
+Tools must declare `category` as `ToolCategory.SEARCH` or `ToolCategory.OTHER`.
+A search tool must return a JSON string that validates as `SearchResponse`; malformed
+search output is rejected and does not add sources. `SearchResponse.limit_reached`
+indicates that the source budget truncated or exhausted the accepted results.
+
 ## Not implemented yet
 
 - Concrete LLM provider (Ollama or hosted API)
 - Concrete web search provider and page reader
-- Concrete tool dispatcher and tool argument validation
-- Enforcement of `max_search_calls` and `max_sources`
 - Evidence collection, citation integrity checks, and research reflection
 - CLI composition in `main.py`
 - Provider/tool failure recovery, retry and backoff
 
-The current `ResearchAgent` is an application-level skeleton. Passing the tests does not mean that end-to-end web research is available yet.
+Passing the tests does not mean that end-to-end web research is available yet; the
+project still needs concrete provider implementations and composition wiring.

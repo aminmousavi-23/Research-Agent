@@ -1,4 +1,11 @@
+from enum import StrEnum
+
 from pydantic import BaseModel, ConfigDict, Field
+
+
+class AgentStopReason(StrEnum):
+    FINAL_RESPONSE = "final_response"
+    MAX_ITERATIONS = "max_iterations"
 
 
 class ResearchRunLimits(BaseModel):

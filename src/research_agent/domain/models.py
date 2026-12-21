@@ -28,6 +28,7 @@ class SearchResult(DomainModel):
 class SearchResponse(DomainModel):
     query: str
     results: list[SearchResult]
+    limit_reached: bool = False
 
 
 class SourceDocument(DomainModel):

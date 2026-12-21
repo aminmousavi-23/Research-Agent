@@ -1,33 +1,42 @@
+import json
+
 from pydantic import ValidationError
+
 from ..domain.contracts import LLMProvider
-from ..domain.llm import (
-    LLMMessage,
-    LLMRequest,
-    LLMRole
+from ..domain.llm import LLMMessage, LLMRequest, LLMRole, ToolCall
+from ..domain.models import (
+    ResearchReport,
+    ResearchStatus,
+    SearchResponse,
 )
-from ..domain.models import ResearchReport, ResearchStatus
-from .tools import ToolDispatcher
-from .policies import ResearchRunLimits
+from .policies import AgentStopReason, ResearchRunLimits
 from .state import ResearchState
+from .tools import ToolDispatcher
+
 
 # region Research Agent
 
 class ResearchAgent:
     def __init__(
-            self,
-            llm: LLMProvider,
-            tool_dispatcher: ToolDispatcher,
+        self,
+        llm: LLMProvider,
+        tool_dispatcher: ToolDispatcher,
     ) -> None:
         self._llm = llm
         self._tool_dispatcher = tool_dispatcher
 
     async def run(
-            self,
-            state: ResearchState,
-            *,
-            limits: ResearchRunLimits,
+        self,
+        state: ResearchState,
+        *,
+        limits: ResearchRunLimits,
     ) -> ResearchState:
         messages = self._create_initial_messages(state)
+        state.setdefault("search_queries", [])
+        state.setdefault("search_results", [])
+        state.setdefault("search_call_count", 0)
+        # Derive this counter from the source collection to avoid stale state.
+        state["source_count"] = self._count_unique_sources(state)
 
         for iteration in range(limits.max_iterations):
             state["iteration_count"] = iteration + 1
@@ -46,6 +55,7 @@ class ResearchAgent:
                 report = self._parse_final_report(assistant_message.content)
                 state["final_report"] = report
                 state["status"] = report.status
+                state["stop_reason"] = AgentStopReason.FINAL_RESPONSE
                 return state
 
             # Do not execute tools when no model iteration remains to observe them.
@@ -53,7 +63,11 @@ class ResearchAgent:
                 break
 
             for tool_call in assistant_message.tool_calls:
-                result = await self._tool_dispatcher.execute(tool_call)
+                result = await self._execute_tool_call(
+                    tool_call=tool_call,
+                    state=state,
+                    limits=limits,
+                )
                 messages.append(
                     LLMMessage(
                         role=LLMRole.TOOL,
@@ -68,13 +82,122 @@ class ResearchAgent:
         )
         state["final_report"] = report
         state["status"] = report.status
+        state["stop_reason"] = AgentStopReason.MAX_ITERATIONS
         return state
+
+    # endregion
+
+    # region Tool Execution and Budget Enforcement
+
+    async def _execute_tool_call(
+        self,
+        *,
+        tool_call: ToolCall,
+        state: ResearchState,
+        limits: ResearchRunLimits,
+    ) -> str:
+        if not self._tool_dispatcher.is_search_tool(tool_call.name):
+            return await self._tool_dispatcher.execute(tool_call)
+
+        if state["search_call_count"] >= limits.max_search_calls:
+            return self._tool_dispatcher.error_result(
+                error_type="search_call_limit_reached",
+                message=(
+                    "The maximum number of search calls has been reached. "
+                    "Use the evidence already collected or produce a qualified answer."
+                ),
+            )
+
+        if state["source_count"] >= limits.max_sources:
+            return self._tool_dispatcher.error_result(
+                error_type="source_limit_reached",
+                message=(
+                    "The maximum number of unique sources has been reached. "
+                    "Do not request more search results."
+                ),
+            )
+
+        # Count dispatched search attempts, including invalid arguments/errors,
+        # so repeated malformed calls cannot bypass the search budget.
+        state["search_call_count"] += 1
+        raw_result = await self._tool_dispatcher.execute(tool_call)
+        return self._accept_search_result(raw_result, state, limits)
+
+    def _accept_search_result(
+        self,
+        raw_result: str,
+        state: ResearchState,
+        limits: ResearchRunLimits,
+    ) -> str:
+        try:
+            result_payload = json.loads(raw_result)
+        except json.JSONDecodeError:
+            result_payload = None
+
+        # Preserve dispatcher errors such as invalid_arguments instead of
+        # treating them as malformed SearchResponse payloads.
+        if isinstance(result_payload, dict) and result_payload.get("ok") is False:
+            return raw_result
+
+        try:
+            search_response = SearchResponse.model_validate_json(raw_result)
+        except ValidationError:
+            return self._tool_dispatcher.error_result(
+                error_type="invalid_search_response",
+                message=(
+                    "The search tool must return JSON matching SearchResponse. "
+                    "No sources from this response were accepted."
+                ),
+            )
+
+        known_source_ids = {
+            result.source_id for result in state["search_results"]
+        }
+        remaining_capacity = max(0, limits.max_sources - len(known_source_ids))
+        accepted_results = []
+        rejected_results = False
+
+        for result in search_response.results:
+            if result.source_id in known_source_ids:
+                continue
+
+            if len(accepted_results) >= remaining_capacity:
+                rejected_results = True
+                continue
+
+            known_source_ids.add(result.source_id)
+            accepted_results.append(result)
+
+        state["search_results"].extend(accepted_results)
+        state["source_count"] = len(known_source_ids)
+
+        if search_response.query not in state["search_queries"]:
+            state["search_queries"].append(search_response.query)
+
+        normalized_response = SearchResponse(
+            query=search_response.query,
+            results=accepted_results,
+            limit_reached=(
+                search_response.limit_reached
+                or rejected_results
+                or state["source_count"] >= limits.max_sources
+            ),
+        )
+        return normalized_response.model_dump_json()
+
+    @staticmethod
+    def _count_unique_sources(state: ResearchState) -> int:
+        return len(
+            {result.source_id for result in state.get("search_results", [])}
+        )
+
+    # endregion
 
     # region Message Construction
 
     def _create_initial_messages(
-            self,
-            state: ResearchState,
+        self,
+        state: ResearchState,
     ) -> list[LLMMessage]:
         request = state["request"]
 

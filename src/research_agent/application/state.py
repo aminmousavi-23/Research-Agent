@@ -1,5 +1,6 @@
 from typing import Required, TypedDict
 
+from .policies import AgentStopReason
 from ..domain.models import (
     ResearchEvidence,
     ResearchReport,
@@ -17,5 +18,8 @@ class ResearchState(TypedDict, total=False):
     documents: list[SourceDocument]
     evidence: list[ResearchEvidence]
     iteration_count: int
+    search_call_count: int
+    source_count: int
+    stop_reason: AgentStopReason | None
     status: ResearchStatus
     final_report: ResearchReport | None

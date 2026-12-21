@@ -60,6 +60,9 @@ class ResearchOrchestrator:
             documents=[],
             evidence=[],
             iteration_count=0,
+            search_call_count=0,
+            source_count=0,
+            stop_reason=None,
         )
 
     # endregion

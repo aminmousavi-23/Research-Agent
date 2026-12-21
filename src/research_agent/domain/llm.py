@@ -98,7 +98,6 @@ class LLMMessage(DomainModel):
                 )
 
         return self
-        return self
 
 
 # endregion

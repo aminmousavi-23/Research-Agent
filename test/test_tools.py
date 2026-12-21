@@ -1,7 +1,7 @@
-﻿import json
+import json
 import unittest
 from pydantic import BaseModel, ConfigDict, Field
-from research_agent.application.tools import ToolDispatcher
+from research_agent.application.tools import ToolCategory, ToolDispatcher
 from research_agent.domain.llm import ToolCall
 
 
@@ -21,6 +21,7 @@ class SearchArguments(BaseModel):
 class FakeSearchTool:
     name = "search_web"
     description = "Search the web using a query."
+    category = ToolCategory.SEARCH
     arguments_model = SearchArguments
 
     def __init__(self) -> None:
@@ -129,6 +130,8 @@ class TestToolDispatcher(unittest.IsolatedAsyncioTestCase):
         definition = definitions[0]
 
         self.assertEqual(definition.name, "search_web")
+        self.assertTrue(self.dispatcher.is_search_tool("search_web"))
+        self.assertFalse(self.dispatcher.is_search_tool("unknown_tool"))
         self.assertEqual(
             definition.description,
             "Search the web using a query.",
