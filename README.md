@@ -88,7 +88,7 @@ OpenAI-compatible endpoint:
 
 ```dotenv
 LLM_PROVIDER=openai_compatible
-LLM_MODEL=gpt-4.1-mini
+LLM_MODEL=gpt-6-luna
 OPENAI_BASE_URL=https://api.openai.com/v1
 OPENAI_API_KEY=provided-privately
 ```
