@@ -1,1 +1,1 @@
-"""Package module."""
+"""Research application services."""

@@ -1,34 +1,15 @@
 from typing import Protocol
 
-from pydantic import HttpUrl
-
-from .llm import LLMRequest, LLMResponse
-from .models import SearchResponse, SourceDocument
+from .models import SearchResponse
 
 
 class SearchProviderError(Exception):
-    """An expected search failure that should not be immediately retried."""
+    """Expected search-provider failure."""
 
 
 class TransientSearchError(SearchProviderError):
-    """An expected search failure eligible for the agent's retry policy."""
+    """Search-provider failure that may succeed on a later attempt."""
 
 
 class SearchProvider(Protocol):
-    async def search(
-            self,
-            query: str,
-            *,
-            limit: int,
-    ) -> SearchResponse:
-        ...
-
-
-class PageReader(Protocol):
-    async def read(self, url: HttpUrl) -> SourceDocument:
-        ...
-
-
-class LLMProvider(Protocol):
-    async def generate(self, request: LLMRequest) -> LLMResponse:
-        ...
+    async def search(self, query: str, *, limit: int) -> SearchResponse: ...

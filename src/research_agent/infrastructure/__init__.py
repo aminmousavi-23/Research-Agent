@@ -1,1 +1,1 @@
-"""Adapters for external services."""
+"""External service adapters."""

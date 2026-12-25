@@ -1,36 +1,18 @@
-# Local configuration and credentials
 .env
 .env.*
 !.env.example
-.envrc
-*.key
-*.pem
-
-# Python bytecode, packaging and virtual environments
-__pycache__/
-*.py[cod]
-build/
-dist/
-*.egg-info/
-.eggs/
 .venv/
 venv/
-ENV/
-
-# Tests, analysis and coverage
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
-.tox/
-.nox/
-.coverage
-.coverage.*
-coverage.xml
+.coverage*
 htmlcov/
-
-# IDE, OS and local runtime artifacts
+*.log
 .idea/
 .vscode/
-.DS_Store
-Thumbs.db
-*.log

@@ -1,1 +1,1 @@
-"""Package module."""
+"""Research domain types and policies."""

@@ -1,146 +1,140 @@
+import asyncio
 import json
-from enum import StrEnum
-from typing import Any, Protocol, TypeVar
+from dataclasses import dataclass, field
+from typing import Any
 
-from pydantic import BaseModel, ValidationError
+from langchain_core.tools import BaseTool, StructuredTool
+from pydantic import BaseModel, ConfigDict, Field
 
-from ..domain.llm import ToolCall, ToolDefinition
-
-ArgumentsT = TypeVar("ArgumentsT", bound=BaseModel)
-
-
-class RetryableToolError(Exception):
-    """Raised by a tool adapter when a failure may succeed on retry."""
-
-
-class ToolCategory(StrEnum):
-    SEARCH = "search"
-    OTHER = "other"
+from research_agent.domain.contracts import (
+    SearchProvider,
+    SearchProviderError,
+    TransientSearchError,
+)
+from research_agent.domain.models import SearchResponse, SearchResult
+from research_agent.domain.policies import ResearchRunLimits, RetryPolicy
 
 
-class ResearchTool(Protocol[ArgumentsT]):
+class SearchArguments(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, strict=True)
+    query: str = Field(
+        min_length=3, max_length=300, description="A concise Wikipedia article search query."
+    )
+    limit: int = Field(default=5, ge=1, le=10)
+
+
+@dataclass
+class RunMetrics:
+    iteration_count: int = 0
+    search_call_count: int = 0
+    tool_attempt_count: int = 0
+    tool_retry_count: int = 0
+    correction_attempt_count: int = 0
+    correction_succeeded: bool = False
+    uncertainty_retrieval_count: int = 0
+    search_queries: list[str] = field(default_factory=list)
+    search_results: list[Any] = field(default_factory=list)
+    stop_reason: str | None = None
+
     @property
-    def name(self) -> str:
-        ...
-
-    @property
-    def description(self) -> str:
-        ...
-
-    @property
-    def category(self) -> ToolCategory:
-        ...
-
-    @property
-    def arguments_model(self) -> type[ArgumentsT]:
-        ...
-
-    async def execute(self, arguments: ArgumentsT) -> str:
-        ...
+    def source_count(self) -> int:
+        return len({item.source_id for item in self.search_results})
 
 
-class ToolDispatcher:
-    def __init__(self, tools: list[ResearchTool[Any]]) -> None:
-        self._tools: dict[str, ResearchTool[Any]] = {}
+def _error(error_type: str, message: str, details: list[dict[str, Any]] | None = None) -> str:
+    return json.dumps(
+        {"ok": False, "error": {"type": error_type, "message": message, "details": details or []}},
+        ensure_ascii=False,
+    )
 
-        for tool in tools:
-            if not tool.name.strip():
-                raise ValueError("Tool name cannot be empty.")
 
-            if not tool.description.strip():
-                raise ValueError(
-                    f"Tool '{tool.name}' must have a description."
+class WikipediaToolFactory:
+    """Create a LangChain StructuredTool with per-run budgets and retry policy."""
+
+    def __init__(
+        self,
+        provider: SearchProvider,
+        limits: ResearchRunLimits,
+        metrics: RunMetrics,
+        retry: RetryPolicy | None = None,
+    ) -> None:
+        self.provider = provider
+        self.limits = limits
+        self.metrics = metrics
+        self.retry = retry or RetryPolicy()
+
+    def build(self) -> BaseTool:
+        async def search(query: str, limit: int = 5) -> str:
+            args = SearchArguments(query=query, limit=limit)
+            metrics = self.metrics
+            if metrics.search_call_count >= self.limits.max_search_calls:
+                return _error(
+                    "search_call_limit_reached",
+                    "The maximum number of search calls has been reached.",
                 )
-
-            if tool.name in self._tools:
-                raise ValueError(f"Duplicate tool name: '{tool.name}'.")
-
-            if not isinstance(tool.category, ToolCategory):
-                raise TypeError(
-                    f"Tool '{tool.name}' must declare a valid ToolCategory."
+            if metrics.source_count >= self.limits.max_sources:
+                return _error(
+                    "source_limit_reached", "The maximum number of unique sources has been reached."
                 )
+            metrics.search_call_count += 1
+            delay = min(self.retry.initial_delay_seconds, self.retry.max_delay_seconds)
+            response: SearchResponse | None = None
+            for attempt in range(self.retry.max_retries + 1):
+                metrics.tool_attempt_count += 1
+                try:
+                    async with asyncio.timeout(self.retry.tool_timeout_seconds):
+                        response = await self.provider.search(args.query, limit=args.limit)
+                    break
+                except (TransientSearchError, TimeoutError, ConnectionError):
+                    if attempt >= self.retry.max_retries:
+                        return _error(
+                            "tool_retry_exhausted", f"Search failed after {attempt + 1} attempts."
+                        )
+                    metrics.tool_retry_count += 1
+                    if delay:
+                        await asyncio.sleep(delay)
+                    delay = min(delay * self.retry.backoff_multiplier, self.retry.max_delay_seconds)
+                except SearchProviderError as exc:
+                    return _error("search_unavailable", str(exc))
+            if response is None:
+                return _error("search_unavailable", "Search returned no result.")
+            known = {item.source_id for item in metrics.search_results}
+            capacity = max(0, self.limits.max_sources - len(known))
+            accepted: list[SearchResult] = []
+            truncated = False
+            for item in response.results:
+                if item.source_id in known:
+                    continue
+                if len(accepted) >= capacity:
+                    truncated = True
+                    continue
+                known.add(item.source_id)
+                accepted.append(item)
+            metrics.search_results.extend(accepted)
+            if response.query not in metrics.search_queries:
+                metrics.search_queries.append(response.query)
+            return SearchResponse(
+                query=response.query,
+                results=accepted,
+                limit_reached=response.limit_reached
+                or truncated
+                or metrics.source_count >= self.limits.max_sources,
+            ).model_dump_json()
 
-            if not issubclass(tool.arguments_model, BaseModel):
-                raise TypeError(
-                    f"Tool '{tool.name}' must use a Pydantic model "
-                    "for its arguments."
-                )
-
-            self._tools[tool.name] = tool
-
-    @property
-    def definitions(self) -> list[ToolDefinition]:
-        return [
-            ToolDefinition(
-                name=tool.name,
-                description=tool.description,
-                parameters=tool.arguments_model.model_json_schema(),
-            )
-            for tool in self._tools.values()
-        ]
-
-    def is_search_tool(self, tool_name: str) -> bool:
-        tool = self._tools.get(tool_name)
-        return tool is not None and tool.category == ToolCategory.SEARCH
-
-    async def execute(self, tool_call: ToolCall) -> str:
-        tool = self._tools.get(tool_call.name)
-
-        if tool is None:
-            return self._error_result(
-                error_type="unknown_tool",
-                message=f"Tool '{tool_call.name}' is not registered.",
-            )
-
-        try:
-            validated_arguments = tool.arguments_model.model_validate(
-                tool_call.arguments
-            )
-        except ValidationError as exc:
-            validation_errors = [
-                {
-                    "location": error["loc"],
-                    "message": error["msg"],
-                    "type": error["type"],
-                }
-                for error in exc.errors()
-            ]
-
-            return self._error_result(
-                error_type="invalid_arguments",
-                message="Tool arguments failed validation.",
-                details=validation_errors,
-            )
-
-        result = await tool.execute(validated_arguments)
-
-        if not isinstance(result, str):
-            raise TypeError(f"Tool '{tool.name}' must return a string.")
-
-        return result
-
-    @staticmethod
-    def error_result(*, error_type: str, message: str) -> str:
-        return ToolDispatcher._error_result(
-            error_type=error_type,
-            message=message,
+        return StructuredTool.from_function(
+            name="search",
+            description=(
+                "Search Wikipedia articles. Returns titles, source IDs, URLs and short excerpts."
+            ),
+            coroutine=search,
+            args_schema=SearchArguments,
         )
 
-    @staticmethod
-    def _error_result(
-        *,
-        error_type: str,
-        message: str,
-        details: list[dict[str, Any]] | None = None,
-    ) -> str:
-        return json.dumps(
-            {
-                "ok": False,
-                "error": {
-                    "type": error_type,
-                    "message": message,
-                    "details": details or [],
-                },
-            },
-            ensure_ascii=False,
-        )
+
+def validate_tool_set(tools: list[BaseTool]) -> list[BaseTool]:
+    names = [tool.name for tool in tools]
+    if any(not name.strip() for name in names):
+        raise ValueError("Tool names cannot be empty.")
+    if len(names) != len(set(names)):
+        raise ValueError("Tool names must be unique.")
+    return tools

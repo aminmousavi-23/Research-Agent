@@ -1,293 +1,159 @@
-# Simple Research Agent
+# Research Agent LangChain
 
-A bounded, provider-agnostic research agent with a framework-free ReAct loop,
-local Ollama or OpenAI-compatible chat, and live article search via Wikipedia's
-MediaWiki API.
+A bounded, uncertainty-aware research agent built with LangChain's Python agent and tool abstractions. It uses a configured chat model, searches a selected Wikipedia edition, and returns a validated JSON research report with findings, source references, limitations, and an explicit uncertainty assessment.
 
-## Requirements
+## Objectives and features
 
-- Python 3.12 or newer
-- Pydantic 2.x and HTTPX (installed by `pip install -e .`)
-- Ollama with a tool-capable model, or an OpenAI-compatible Chat Completions API
-  with a tool-capable model and API key, for live research only
+This independent project preserves the reference application's user-facing research workflow while adopting LangChain for model integration and ReAct tool orchestration. Features include:
 
-## Setup (Windows PowerShell)
+- LangChain `create_agent` ReAct loop with async tool execution.
+- LangChain `ChatOllama` for local Ollama and `ChatOpenAI` for OpenAI-compatible Chat Completions endpoints.
+- Pydantic structured report output with bounded formatting correction.
+- Wikipedia MediaWiki article search for any supported language edition; results include stable page IDs, links, and cleaned snippets.
+- Per-run model-call, search-call, unique-source, and whole-execution limits.
+- Deduplicated source acceptance, retry/backoff for transient search errors, and cancellation on timeout.
+- Explicit uncertainty choices: answer, retrieve more, qualify, ask the user, or abstain.
+- Safe configuration loading and secret-aware settings.
+- Deterministic offline tests; no API key or live model is needed by the default suite.
 
-```powershell
-py -3.14 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-python -m pip install -e .
+The search tool searches article titles and excerpts; the application does not fetch full article pages or independently verify claims against article contents.
+
+## Technology
+
+Python 3.12+, LangChain 1.7.1, `langchain-openai` 1.8.11, `langchain-ollama` 1.2.0, Pydantic 2.14.4, HTTPX 0.29.0, and python-dotenv 1.2.4. The `langchain` package depends transitively on LangGraph for its current agent runtime; this project uses LangChain's supported `create_agent` API and does not define a custom LangGraph graph.
+
+## Architecture
+
+```mermaid
+flowchart LR
+  CLI[Presentation / CLI] --> Settings[Settings]
+  CLI --> Orchestrator[Run orchestrator]
+  Orchestrator --> App[Research agent service]
+  App --> LC[LangChain create_agent + ToolStrategy]
+  LC --> Models[ChatOllama / ChatOpenAI]
+  LC --> Tools[Structured Wikipedia tool]
+  Tools --> Wiki[MediaWiki API adapter]
+  App --> Domain[Pydantic reports and policies]
 ```
 
-If Python 3.14 is not installed, replace `3.14` with an installed Python version that is 3.12 or newer.
+The domain owns request/report types and validation. Application services own run-wide policy. Infrastructure adapts chat providers and Wikipedia. The CLI constructs dependencies. See [architecture.md](docs/architecture.md), [architecture-overview.md](docs/architecture-overview.md), and the [project structure](docs/project-structure.md).
 
-## Configure and run
+## Project structure
 
-From the repository root, copy `.env.example` to `.env` (`cp .env.example .env`
-on Bash or `Copy-Item .env.example .env` on PowerShell). Choose one mode:
+```text
+src/research_agent/
+  application/       Agent, bounded search tool and run orchestration
+  domain/            Research models, provider contracts and policies
+  infrastructure/    LangChain chat models and Wikipedia adapter
+  presentation/      CLI composition and JSON output
+tests/               Offline deterministic tests
+docs/                Architecture, feature, development and testing guides
+docs/adr/             Architecture Decision Records
+```
 
-**Local Ollama** — defaults to `llama3.2:3b`; no API key needed:
+## Requirements and installation
+
+Use Python 3.12 or newer. The project commits `uv.lock` for transitive dependency reproducibility. With uv installed, sync the exact locked environment:
+
+```powershell
+uv sync --extra dev
+```
+
+Alternatively, install the exact direct versions declared by `pyproject.toml` with pip:
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install -e ".[dev]"
+```
+
+Direct project dependencies are pinned in `pyproject.toml`; `uv.lock` pins the complete resolution. Local mode also requires an Ollama server and a tool-capable model such as `llama3.2:3b`. OpenAI-compatible mode needs network access and a model that supports tool calling.
+
+## Configuration
+
+Copy `.env.example` to `.env`, then select a provider. `.env` is ignored by Git; never place credentials in `.env.example`.
+
+Local Ollama defaults:
 
 ```dotenv
 LLM_PROVIDER=local
 LLM_MODEL=llama3.2:3b
 OLLAMA_HOST=http://127.0.0.1:11434
+LLM_TIMEOUT_SECONDS=120
+WIKIPEDIA_LANGUAGE=en
 ```
 
-Start Ollama (`ollama serve` if not already running) and run
-`ollama pull llama3.2:3b` before the first use.
-
-**OpenAI-compatible API** — choose a model that supports function calling:
+OpenAI-compatible endpoint:
 
 ```dotenv
 LLM_PROVIDER=openai_compatible
 LLM_MODEL=gpt-4.1-mini
 OPENAI_BASE_URL=https://api.openai.com/v1
-OPENAI_API_KEY=
+OPENAI_API_KEY=provided-privately
 ```
 
-Set `OPENAI_API_KEY` privately in `.env`, or inject it as a process environment
-variable from your secret manager. For another provider, set its model ID and
-API base URL (include `/v1` if required by that provider; don't include
-`/chat/completions`, which the adapter appends). HTTPS is required for non-loopback
-URLs. Your configured remote service receives questions, conversation context,
-and Wikipedia search excerpts; use an endpoint you trust. Remote calls can incur
-charges. Do not commit `.env`; `.gitignore` excludes it and `.env.*` variants
-except `.env.example`. If using `--env-file`, use a name such as `.env.staging`
-to stay covered by `.gitignore`.
+`OPENAI_BASE_URL` must use HTTPS except for loopback development endpoints and must not contain credentials, a query, or a fragment. The full environment-variable reference and precedence are in [configuration.md](docs/configuration.md).
+
+## Run the agent
+
+Start Ollama and make the model available:
+
+```powershell
+ollama serve
+ollama pull llama3.2:3b
+```
+
+From the project root:
 
 ```powershell
 python -m research_agent.main "How do rain gardens reduce runoff?"
 ```
 
-The CLI reads `.env` from the current directory unless `--env-file PATH` is supplied.
-For the same setting, precedence is CLI override (where available), process
-environment, `.env`, then default. `--model` works in either mode; `--ollama-host`
-and the older `OLLAMA_MODEL` fallback only apply in local mode. For example,
-`LLM_MODEL` takes priority over the legacy `OLLAMA_MODEL`. With no configuration
-file or environment overrides, local Ollama is used. The CLI prints one JSON
-`ResearchReport`, which can be `completed` or `incomplete`.
-
-## Run tests
-
-From the repository root:
+The CLI prints a JSON `ResearchReport`. Override model or edition for one run:
 
 ```powershell
-python -m unittest discover -s test -p "test_*.py" -v
+python -m research_agent.main --model llama3.2:3b --wiki-language fa --report-language Persian "How do rain gardens reduce runoff?"
 ```
 
-### Milestone 6 — Offline integration tests
+Use `--env-file PATH` for another dotenv file, `--ollama-host URL` for local mode, and `--include-metrics` to include execution counters and the stop reason in the JSON output. CLI settings override process environment, which overrides the dotenv file, which overrides defaults.
+
+## Agent and ReAct lifecycle
+
+The application builds a LangChain `create_agent` with the selected chat model, a registered `StructuredTool`, `ToolStrategy(ResearchReport)`, and `ModelCallLimitMiddleware`. LangChain handles assistant tool-call messages, invokes tools, returns observations, and continues until it produces the structured response or reaches its model-call bound. The application then applies uncertainty policy. A `retrieve_more` response may start another bounded agent cycle with collected search results and suggested queries, subject to the run-wide remaining iteration, search, source, and retrieval-round limits. An outer `asyncio.timeout` covers the complete run.
+
+Tool arguments use Pydantic validation. Expected validation and provider failures return structured observations; only transient search failures and timeouts are retried. Unexpected failures propagate. Final reports are validated against the Pydantic schema; LangChain's `ToolStrategy` sends bounded validation feedback, limited by both its correction policy and the model-call limit.
+
+## Add a tool
+
+Create a LangChain `BaseTool` or `StructuredTool` with an explicit Pydantic `args_schema` and an async `coroutine` where I/O is involved. Give it a stable unique name and a clear description. Register it by passing it into `ResearchAgent(model, tools=[...])` in the composition root. Keep external I/O in infrastructure and pass dependencies through the tool's constructor. Add tests for valid arguments, invalid arguments, expected errors, cancellation, and interactions with budgets. Search tools that should participate in retrieval-budget logic should use a corresponding application wrapper modeled on `WikipediaToolFactory`.
+
+## Tests and quality checks
 
 ```powershell
-python -m unittest test.test_integration -v
+python -m pytest -q
+ruff check src tests
+ruff format --check src tests
+mypy src
 ```
 
-The integration suite wires the real `ResearchOrchestrator`, `ResearchAgent`,
-`ToolDispatcher`, policies, and domain models together. A scripted LLM and a fake
-search provider replace external services. The production `SearchTool` connects
-the provider to the dispatcher. No network, API keys, or model downloads are needed.
+All default tests use scripted LangChain model responses, fake providers, and HTTPX `MockTransport`. They need no paid endpoint, Ollama service, or live Wikipedia access. The separate testing guide describes adding any future opt-in network checks.
 
-The scenarios cover a transient search retry and cited report, duplicate and
-over-budget sources, invalid arguments exhausting the search budget, correction
-with search context preserved, and cancellation of an in-flight search by the
-orchestrator's deadline. The cited report is scripted test data, not a check of
-real model output or independent citation verification.
+## Error handling and troubleshooting
 
-### Milestone 7 — Ollama LLM adapter
+An incomplete report can indicate a model-call limit, invalid structured output, timeout, exhausted retrieval budget, abstention, or a clarification request. Use `--include-metrics` to inspect counters and the stop reason. Check that the configured model supports tool calling and, for local mode, that Ollama is running with the selected model pulled. A Wikipedia HTTP failure is returned to the agent as a safe tool observation; transient failures receive bounded retries. The CLI does not print provider response bodies or credentials.
 
-`OllamaLLMProvider` implements the existing `LLMProvider` contract using Ollama's
-native, non-streaming `POST /api/chat` endpoint. To use it instead of a fake LLM:
+## Documentation and decisions
 
-```python
-from research_agent.application.agent import ResearchAgent
-from research_agent.application.tools import ToolDispatcher
-from research_agent.infrastructure.llm.ollama import OllamaLLMProvider
+- [Feature inventory](docs/feature-inventory.md)
+- [Source project analysis](docs/project-analysis.md)
+- [Architecture](docs/architecture.md)
+- [Development guide](docs/development-guide.md)
+- [Testing guide](docs/testing-guide.md)
+- [Configuration reference](docs/configuration.md)
+- [Roadmap](docs/roadmap.md)
+- [Architecture Decision Records](docs/adr/)
 
-llm = OllamaLLMProvider("llama3.2:3b", timeout_seconds=120)
-agent = ResearchAgent(llm, ToolDispatcher([]))
-```
+## Known limitations and future work
 
-This example registers no tools. The base URL defaults to `http://127.0.0.1:11434`
-and can be overridden with `base_url=`. Tool schemas, assistant tool calls, and
-ordered tool results are converted to Ollama's native format. The adapter
-assigns internal call IDs; on the wire, tool results use `tool_name` rather than
-those IDs. If the caller supplies an `httpx.AsyncClient` through `client=`, the
-caller owns its lifetime. There are no adapter-level retries. Callers can catch
-`OllamaError` for transport, timeout, HTTP status, or response-validation failures.
-The provider's per-request timeout is separate from the orchestrator's deadline;
-when using the orchestrator, size `ResearchRunLimits.max_execution_seconds` for
-all model turns and any cold model load.
-
-The standard test suite runs Ollama adapter tests with simulated HTTP responses.
-To verify a **real model** separately, start `ollama serve` if Ollama is not
-already running, then run the following from the repository root (PowerShell):
-
-```powershell
-ollama pull llama3.2:3b
-$env:RUN_OLLAMA_SMOKE = "1"
-python -m unittest test.test_ollama_live -v
-Remove-Item Env:RUN_OLLAMA_SMOKE
-```
-
-Bash equivalent after pulling the model:
-
-```bash
-RUN_OLLAMA_SMOKE=1 python -m unittest test.test_ollama_live -v
-```
-
-Optional environment settings for the live test: `OLLAMA_HOST` (absolute HTTP(S)
-base URL), `OLLAMA_MODEL` (installed model with tool support), and
-`OLLAMA_TIMEOUT_SECONDS` (per request, default 120). The test checks that the
-model requests a local test tool and uses the code returned in its tool result.
-It does not perform a web search. Small models can fail to follow the test's
-instructions; if that happens, try a larger tool-capable model.
-
-### Milestone 8 — Live article search
-
-The search provider needs network access to Wikipedia, but no API key. This is
-**Wikipedia article search, not general web search**; it sends tool queries to
-Wikipedia and returns titles, short plain-text excerpts and URLs, without opening
-the articles. Choose `--wiki-language fa` to search Persian Wikipedia and
-`--report-language Persian` to request a Persian report:
-
-```powershell
-python -m research_agent.main --wiki-language fa --report-language Persian "باغ بارانی چگونه رواناب را کاهش می‌دهد؟"
-```
-
-For deployments, set `WIKIPEDIA_USER_AGENT` to a descriptive ASCII user agent with
-a project URL or operator contact, in line with the Wikimedia user-agent policy.
-
-To test live search independently of Ollama, run this opt-in test with a scripted
-LLM that sends a real query through the agent and cites a returned result:
-
-```powershell
-$env:RUN_WIKIPEDIA_SMOKE = "1"
-python -m unittest test.test_wikipedia.LiveWikipediaSearchTests -v
-Remove-Item Env:RUN_WIKIPEDIA_SMOKE
-```
-
-On Bash: `RUN_WIKIPEDIA_SMOKE=1 python -m unittest test.test_wikipedia.LiveWikipediaSearchTests -v`.
-The separate Ollama smoke test above uses the configured real model, not a search backend.
-
-### Milestone 9 — End-to-end validation
-
-The offline suite runs the real CLI and both LLM adapters against simulated HTTP
-responses. It verifies provider selection, auth placement, function-call history,
-and a report citing the returned search result. Search retries and run limits
-remain covered by the integration suite. Neither LLM adapter retries model calls.
-
-To run two real research cases (English and Persian), first configure `.env` for
-the provider you want to test, then run from the project root:
-
-```powershell
-$env:RUN_RESEARCH_LIVE = "1"
-python -m unittest test.test_research_live -v
-Remove-Item Env:RUN_RESEARCH_LIVE
-```
-
-Bash: `RUN_RESEARCH_LIVE=1 python -m unittest test.test_research_live -v`.
-The test prints elapsed time, report status, and source count per case. It checks
-that the reports are completed, that each finding cites a listed source, and
-that sources belong to the selected Wikipedia edition. This doesn't establish
-whether a cited article supports a claim: for quality review, read the findings,
-follow the links, and check that the report acknowledges gaps in the evidence.
-Each research run has a 240-second overall deadline and model calls have a
-120-second deadline apiece. Run the test once per provider to compare them.
-
-## Current architecture
-
-```text
-src/research_agent/
-  application/
-    agent.py          # Framework-free bounded ReAct loop
-    orchestrator.py   # Request entry point and overall execution timeout
-    policies.py       # Run limits, stop reasons, retry, correction, uncertainty policies
-    state.py          # Typed research state and execution counters
-    tools.py          # Tool registry, categories, argument validation
-  domain/
-    contracts.py      # Provider interfaces (Protocols)
-    llm.py            # Provider-neutral LLM message/tool models
-    models.py         # Research domain models and evidence assessment contract
-  infrastructure/
-    llm/
-      ollama.py           # Native async Ollama chat adapter
-      openai_compatible.py # Async Chat Completions adapter
-    researcher/
-      wikipedia.py   # Wikipedia article search adapter
-      search_tool.py # SearchProvider to agent tool bridge
-  config.py           # .env and process-environment settings
-  main.py             # CLI: selected LLM + Wikipedia + bounded orchestration
-
-test/
-  test_agent.py
-  test_cli.py
-  test_configured_research.py # Offline CLI validation for both provider modes
-  test_integration.py # Offline orchestrator → agent → tools → fake providers
-  test_llm.py
-  test_model.py
-  test_ollama.py      # Offline adapter and HTTP error tests
-  test_ollama_live.py # Opt-in real Ollama tool round trip
-  test_openai_compatible.py # Offline protocol and failure-path tests
-  test_orchestrator.py
-  test_research_live.py # Opt-in real model + real search validation
-  test_wikipedia.py  # Offline adapter tests and opt-in live Wikipedia search
-```
-
-## Current stop-condition behavior
-
-- `max_iterations` bounds the number of LLM iterations.
-- `max_search_calls` bounds dispatched search-tool attempts. Invalid search arguments
-  also consume a call, preventing malformed repeated requests from bypassing the budget.
-- `max_sources` bounds the number of unique `SearchResult` items accepted into state.
-  Duplicate `source_id` values do not consume additional capacity.
-- `max_execution_seconds` bounds the complete orchestrated run.
-- `ResearchState` records iteration, search-call, unique-source, tool-attempt, and
-  tool-retry counters, plus the terminal `AgentStopReason`.
-- Tool execution retries only explicitly transient failures (`RetryableToolError`,
-  connection failures, and timeouts). `RetryPolicy` bounds retries, exponential
-  backoff, and each individual tool attempt timeout.
-- Invalid tool arguments and unknown-tool results are structured responses, not
-  exceptions, so they are not retried. Unexpected programming errors are allowed
-  to propagate rather than being silently retried.
-
-Tools must declare `category` as `ToolCategory.SEARCH` or `ToolCategory.OTHER`.
-A search tool must return a JSON string that validates as `SearchResponse`; malformed
-search output is rejected and does not add sources. `SearchResponse.limit_reached`
-indicates that the source budget truncated or exhausted the accepted results.
-
-## Not implemented yet
-
-- General web search and full-page reading
-- Evidence extraction, citation integrity checks, and research reflection
-- LLM failure recovery and model-call retry policy
-- Automated validation that cited articles support individual findings
-
-
-## Self-Correction
-
-The agent validates the model's final response against the `ResearchReport` Pydantic schema. If the response is empty or invalid, it can request a corrected JSON response using bounded validation feedback. Correction attempts are limited by both `SelfCorrectionPolicy.max_attempts` and the remaining `ResearchRunLimits.max_iterations` budget. Tool calls are not executed during this correction phase. If correction is exhausted, the agent returns an `INCOMPLETE` report and records `CORRECTION_EXHAUSTED` as the stop reason.
-
-
-## Uncertainty Handling
-
-Every `ResearchReport` must include an `uncertainty` assessment with:
-
-- `status`: `sufficient`, `insufficient`, `conflicting`, `ambiguous`, or `missing`.
-- `decision`: `answer`, `retrieve_more`, `qualify`, `ask_user`, or `abstain`.
-- `rationale`: a concise explanation for the assessment.
-- `missing_information`: information gaps, when known.
-- `suggested_queries`: required when the decision is `retrieve_more`.
-- `clarification_question`: required when the decision is `ask_user`.
-
-The agent handles decisions as follows:
-
-- `answer`: return the report as completed. The schema requires `sufficient` evidence status.
-- `retrieve_more`: continue the ReAct loop with bounded suggested queries, if a search tool and all run budgets remain available.
-- `qualify`: return the report with its uncertainty rationale added to limitations.
-- `ask_user`: return an incomplete report containing the clarification question in limitations. The caller must present that question and start a new run with the clarified request.
-- `abstain`: return an incomplete report and remove findings to avoid presenting unsupported conclusions.
-
-`UncertaintyPolicy.max_retrieval_rounds` bounds model-directed retrieval rounds. Existing `max_iterations`, `max_search_calls`, `max_sources`, and `max_execution_seconds` remain hard execution limits. If retrieval is requested after a relevant budget is exhausted, the agent downgrades to a qualified partial answer only when cited findings exist; otherwise it abstains. If no search tool is registered, the stop reason is `retrieval_unavailable`.
-
-**Important limitation:** this milestone implements a structured, model-reported assessment and bounded control flow. It does not independently prove that evidence is accurate or sufficient. The current project stores search-result metadata/snippets, but concrete page reading and evidence extraction are not implemented yet. `Pydantic` validation guarantees that the returned data conforms to the declared schema; it does not establish factual truth.
+Wikipedia search provides snippets and links, but full-page reading and quote extraction are not implemented. The model-reported evidence assessment and schema validation do not prove factual accuracy or citation support. There is no general web search, persistent run store, model-call retry policy, or independent citation verifier. Planned follow-up items are listed in [roadmap.md](docs/roadmap.md); no future item is presented as implemented.

@@ -1,19 +1,52 @@
 [build-system]
-requires = ["setuptools>=77"]
+requires = ["setuptools==80.9.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "research-agent"
-version = "0.1.0"
-description = "A bounded research agent"
+name = "research_agent"
+version = "0.2.0"
+description = "A bounded LangChain research agent with Wikipedia search and structured uncertainty-aware reports."
+readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
-    "httpx>=0.27,<1",
-    "pydantic>=2,<3",
-    "python-dotenv>=1,<2",
+  "langchain==1.7.1",
+  "langchain-openai==1.8.11",
+  "langchain-ollama==1.2.0",
+  "pydantic==2.14.4",
+  "httpx==0.29.0",
+  "python-dotenv==1.2.4",
+]
+
+[project.scripts]
+research_agent = "research_agent.presentation.cli:main"
+
+[project.optional-dependencies]
+dev = [
+  "pytest==9.2.0",
+  "pytest-asyncio==1.5.0",
+  "ruff==0.14.10",
+  "mypy==1.19.1",
 ]
 
 [tool.setuptools.packages.find]
 where = ["src"]
-include = ["research_agent*"]
-namespaces = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.mypy]
+python_version = "3.12"
+mypy_path = "src"
+warn_unused_configs = true
+check_untyped_defs = true
+no_implicit_optional = true
+
