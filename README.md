@@ -145,6 +145,7 @@ An incomplete report can indicate a model-call limit, invalid structured output,
 
 ## Documentation and decisions
 
+- [Project overview (PDF)](docs/project-overview/research_agent_project_overview.pdf)
 - [Feature inventory](docs/feature-inventory.md)
 - [Source project analysis](docs/project-analysis.md)
 - [Architecture](docs/architecture.md)
