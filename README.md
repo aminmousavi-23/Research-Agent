@@ -1,3 +1,18 @@
+<div align="center">
+
+# Research Agent LangChain
+
+**Ask a question. Get a grounded answer with its sources.**
+
+![Python](https://img.shields.io/badge/Python-3.14-3776AB?logo=python&logoColor=white)
+![LangChain](https://img.shields.io/badge/LangChain-1.7-7c3aed)
+![Streamlit](https://img.shields.io/badge/Streamlit-1.69-FF4B4B?logo=streamlit&logoColor=white)
+
+<img src="docs/images/streamlit-preview.PNG" alt="Research Agent showing an answer with its sources" width="900">
+
+</div>
+A bounded, uncertainty-aware research agent built with LangChain's Python agent and tool abstractions. It uses a configured chat model, searches a selected Wikipedia edition, and returns a validated JSON research report with findings, source references, limitations, and an explicit uncertainty assessment.
+
 # Research Agent LangChain
 
 A bounded, uncertainty-aware research agent built with LangChain's Python agent and tool abstractions. It uses a configured chat model, searches a selected Wikipedia edition, and returns a validated JSON research report with findings, source references, limitations, and an explicit uncertainty assessment.
