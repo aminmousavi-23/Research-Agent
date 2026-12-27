@@ -12,9 +12,6 @@
 <img src="docs/images/streamlit-preview.PNG" alt="Research Agent showing an answer with its sources" width="900">
 
 </div>
-A bounded, uncertainty-aware research agent built with LangChain's Python agent and tool abstractions. It uses a configured chat model, searches a selected Wikipedia edition, and returns a validated JSON research report with findings, source references, limitations, and an explicit uncertainty assessment.
-
-# Research Agent LangChain
 
 A bounded, uncertainty-aware research agent built with LangChain's Python agent and tool abstractions. It uses a configured chat model, searches a selected Wikipedia edition, and returns a validated JSON research report with findings, source references, limitations, and an explicit uncertainty assessment.
 
