@@ -16,7 +16,7 @@
 
 ### Presentation
 
-`presentation/cli.py` parses arguments, loads settings, wires providers, and emits JSON. `main.py` is the module entry point. The CLI is the only composition root.
+`presentation/runtime.py` is the shared composition root for provider, tool, agent, and orchestrator construction. `presentation/cli.py` parses arguments and emits JSON. `presentation/streamlit_app.py` provides the interactive research workspace. `main.py` remains the module entry point.
 
 ## Dependencies
 
@@ -32,17 +32,17 @@ flowchart TD
   domain --> pydantic
 ```
 
-The infrastructure depends inward on domain contracts. The presentation layer chooses concrete implementations. Provider changes are localized to settings and `build_chat_model`; adding a normal agent tool does not require changing the agent loop.
+The infrastructure depends inward on domain contracts. The presentation runtime chooses concrete integrations for each run. Provider changes are localized to settings and `build_chat_model`; adding a normal agent tool does not require changing the agent loop.
 
 ## Execution sequence
 
-1. Parse a `ResearchRequest`, resolve environment configuration, construct one chat model and one search provider.
+1. A presentation layer parses a `ResearchRequest`, resolves environment configuration, and calls the shared presentation runtime.
 2. Allocate per-run `RunMetrics` and create a bounded `StructuredTool` around the search provider.
 3. The orchestrator starts `ResearchAgent.run` under an overall async timeout.
 4. `create_agent` runs the model/tool ReAct loop using the structured `ResearchReport` response strategy and model-call middleware. A companion middleware prevents a final-turn tool call from running without another model turn to inspect its observation.
 5. Search execution checks attempt/source limits, retries only transient failures, deduplicates source IDs, and returns accepted JSON observations.
 6. The application interprets report uncertainty. It returns, qualifies, asks for clarification, abstains, or starts another bounded cycle when allowed.
-7. The CLI serializes the report, with optional metrics.
+7. The CLI serializes the report, with optional metrics. Streamlit renders the same report and metrics as a source-linked interactive view.
 
 ## State and concurrency
 

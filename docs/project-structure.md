@@ -15,7 +15,9 @@ research_agent/
 │   │   ├── llm.py            # ChatOpenAI / ChatOllama factory
 │   │   └── wikipedia.py      # MediaWiki search adapter
 │   ├── presentation/
-│   │   └── cli.py            # argument parsing and composition root
+│   │   ├── runtime.py        # shared provider and orchestration composition
+│   │   ├── cli.py            # argument parsing and JSON output
+│   │   └── streamlit_app.py  # interactive research workspace
 │   └── main.py               # python -m entry point
 ├── tests/                    # deterministic unit and agent integration tests
 ├── docs/

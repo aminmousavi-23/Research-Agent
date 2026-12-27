@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import math
 import os
 from collections.abc import Mapping
@@ -34,7 +36,7 @@ class Settings(BaseModel):
         return value
 
     @model_validator(mode="after")
-    def endpoint_is_safe(self) -> "Settings":
+    def endpoint_is_safe(self) -> Settings:
         try:
             url = httpx.URL(self.base_url)
         except (httpx.InvalidURL, ValueError):
@@ -65,7 +67,7 @@ class Settings(BaseModel):
         environ: Mapping[str, str] | None = None,
         model_override: str | None = None,
         ollama_host_override: str | None = None,
-    ) -> "Settings":
+    ) -> Settings:
         values: dict[str, str] = {}
         if environ is None or env_file is not None:
             path = env_file if env_file is not None else Path.cwd() / ".env"

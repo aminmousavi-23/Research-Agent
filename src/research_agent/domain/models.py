@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from enum import StrEnum
 from typing import Annotated
 
@@ -47,7 +49,7 @@ class EvidenceAssessment(DomainModel):
     clarification_question: str | None = Field(default=None, max_length=500)
 
     @model_validator(mode="after")
-    def decision_has_required_context(self) -> "EvidenceAssessment":
+    def decision_has_required_context(self) -> EvidenceAssessment:
         if self.decision == UncertaintyDecision.ANSWER and self.status != EvidenceStatus.SUFFICIENT:
             raise ValueError("ANSWER requires SUFFICIENT evidence status.")
         if self.decision == UncertaintyDecision.RETRIEVE_MORE and not self.suggested_queries:
@@ -94,7 +96,7 @@ class ResearchReport(DomainModel):
     uncertainty: EvidenceAssessment
 
     @model_validator(mode="after")
-    def status_matches_decision(self) -> "ResearchReport":
+    def status_matches_decision(self) -> ResearchReport:
         if (
             self.uncertainty.decision == UncertaintyDecision.ANSWER
             and self.status != ResearchStatus.COMPLETED

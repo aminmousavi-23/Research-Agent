@@ -7,14 +7,12 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from research_agent.application.agent import ResearchAgent
-from research_agent.application.orchestrator import ResearchOrchestrator
-from research_agent.application.tools import RunMetrics, WikipediaToolFactory
+from research_agent.application.tools import RunMetrics
 from research_agent.config import Settings
 from research_agent.domain.models import ResearchReport, ResearchRequest
 from research_agent.domain.policies import ResearchRunLimits
-from research_agent.infrastructure.llm import build_chat_model
-from research_agent.infrastructure.wikipedia import WikipediaSearchProvider
+
+from .runtime import run_research
 
 logger = logging.getLogger("research_agent")
 
@@ -45,16 +43,11 @@ async def run_question(
     settings: Settings,
     request: ResearchRequest,
 ) -> tuple[ResearchReport, RunMetrics]:
-    limits = ResearchRunLimits(max_execution_seconds=240)
-    provider = WikipediaSearchProvider(
-        settings.wikipedia_language, user_agent=settings.wikipedia_user_agent
+    return await run_research(
+        settings,
+        request,
+        limits=ResearchRunLimits(max_execution_seconds=240),
     )
-    model = build_chat_model(settings)
-    metrics = RunMetrics()
-    tool = WikipediaToolFactory(provider, limits, metrics).build()
-    agent = ResearchAgent(model, [tool])
-    result = await ResearchOrchestrator(agent, limits).run(request, metrics=metrics)
-    return result.report, result.metrics
 
 
 def main(argv: list[str] | None = None) -> int:

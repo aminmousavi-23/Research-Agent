@@ -7,7 +7,7 @@ name = "research_agent"
 version = "0.2.0"
 description = "A bounded LangChain research agent with Wikipedia search and structured uncertainty-aware reports."
 readme = "README.md"
-requires-python = ">=3.12"
+requires-python = "==3.14.6"
 dependencies = [
   "langchain==1.7.1",
   "langchain-openai==1.8.11",
@@ -27,6 +27,9 @@ dev = [
   "ruff==0.14.10",
   "mypy==1.19.1",
 ]
+ui = [
+  "streamlit==1.69.0",
+]
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -38,13 +41,13 @@ asyncio_default_fixture_loop_scope = "function"
 
 [tool.ruff]
 line-length = 100
-target-version = "py312"
+target-version = "py314"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
 
 [tool.mypy]
-python_version = "3.12"
+python_version = "3.14"
 mypy_path = "src"
 warn_unused_configs = true
 check_untyped_defs = true

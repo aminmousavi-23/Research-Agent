@@ -2,23 +2,23 @@
 
 ## System shape
 
-The project keeps research policy and report types in the domain/application layers. Infrastructure supplies LangChain chat models and the Wikipedia search provider. The CLI is a composition root: it reads settings, constructs providers and tools, and calls the orchestrator. LangChain's `create_agent` manages the tool-calling message loop; the application retains policy that spans an entire research run, such as source budgets, uncertainty-directed follow-up, and the outer deadline.
+The project keeps research policy and report types in the domain/application layers. Infrastructure supplies LangChain chat models and the Wikipedia search provider. The CLI and Streamlit workspace are presentation layers; both call the shared presentation runtime, which resolves settings, constructs providers and tools, and calls the orchestrator. LangChain's `create_agent` manages the tool-calling message loop; the application retains policy that spans an entire research run, such as source budgets, uncertainty-directed follow-up, and the outer deadline.
 
 ```mermaid
 flowchart TD
-  CLI[CLI / presentation] --> Config[Validated configuration]
-  CLI --> Orchestrator[Research orchestrator]
-  Orchestrator --> Service[Research application service]
-  Service --> Agent[LangChain create_agent]
+  UI[CLI / Streamlit presentation] --> Config[Validated configuration]
+  UI --> Runtime[Shared presentation runtime]
+  Runtime --> Orchestrator[Research orchestrator]
+  Orchestrator --> Agent[LangChain create_agent]
   Agent --> Model[ChatOpenAI or ChatOllama]
   Agent --> Tool[Registered Wikipedia search tool]
   Tool --> Search[Wikipedia search adapter]
-  Service --> Domain[Research models and policies]
+  Runtime --> Domain[Research models and policies]
 ```
 
 ## Dependency direction
 
-The domain imports only Pydantic and Python standard-library types. The application depends on domain contracts and LangChain's stable agent/tool abstractions. Infrastructure implements the model and search boundaries. Presentation depends on the application and infrastructure composition root. Infrastructure-specific details do not enter domain models.
+The domain imports only Pydantic and Python standard-library types. The application depends on domain contracts and LangChain's stable agent/tool abstractions. Infrastructure implements the model and search boundaries. Presentation depends on the application and infrastructure composition boundaries. Infrastructure-specific details do not enter domain models.
 
 ## Run boundaries
 

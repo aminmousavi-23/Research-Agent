@@ -20,15 +20,16 @@ The search tool searches article titles and excerpts; the application does not f
 
 ## Technology
 
-Python 3.12+, LangChain 1.7.1, `langchain-openai` 1.8.11, `langchain-ollama` 1.2.0, Pydantic 2.14.4, HTTPX 0.29.0, and python-dotenv 1.2.4. The `langchain` package depends transitively on LangGraph for its current agent runtime; this project uses LangChain's supported `create_agent` API and does not define a custom LangGraph graph.
+Python 3.14.6, LangChain 1.7.1, `langchain-openai` 1.8.11, `langchain-ollama` 1.2.0, Streamlit 1.69.0, Pydantic 2.14.4, HTTPX 0.29.0, and python-dotenv 1.2.4. The `langchain` package depends transitively on LangGraph for its current agent runtime; this project uses LangChain's supported `create_agent` API and does not define a custom LangGraph graph.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-  CLI[Presentation / CLI] --> Settings[Settings]
-  CLI --> Orchestrator[Run orchestrator]
-  Orchestrator --> App[Research agent service]
+  UI[Presentation / CLI + Streamlit] --> Settings[Settings]
+  UI --> Runtime[Shared presentation runtime]
+  Runtime --> Orchestrator[Run orchestrator]
+  Orchestrator --> App[Research agent]
   App --> LC[LangChain create_agent + ToolStrategy]
   LC --> Models[ChatOllama / ChatOpenAI]
   LC --> Tools[Structured Wikipedia tool]
@@ -36,7 +37,7 @@ flowchart LR
   App --> Domain[Pydantic reports and policies]
 ```
 
-The domain owns request/report types and validation. Application services own run-wide policy. Infrastructure adapts chat providers and Wikipedia. The CLI constructs dependencies. See [architecture.md](docs/architecture.md), [architecture-overview.md](docs/architecture-overview.md), and the [project structure](docs/project-structure.md).
+The domain owns request/report types and validation. Application services own run-wide policy. Infrastructure adapts chat providers and Wikipedia. The shared presentation runtime constructs dependencies for both interfaces. See [architecture.md](docs/architecture.md), [architecture-overview.md](docs/architecture-overview.md), and the [project structure](docs/project-structure.md).
 
 ## Project structure
 
@@ -45,7 +46,7 @@ src/research_agent/
   application/       Agent, bounded search tool and run orchestration
   domain/            Research models, provider contracts and policies
   infrastructure/    LangChain chat models and Wikipedia adapter
-  presentation/      CLI composition and JSON output
+  presentation/      CLI and Streamlit composition
 tests/               Offline deterministic tests
 docs/                Architecture, feature, development and testing guides
 docs/adr/             Architecture Decision Records
@@ -53,19 +54,19 @@ docs/adr/             Architecture Decision Records
 
 ## Requirements and installation
 
-Use Python 3.12 or newer. The project commits `uv.lock` for transitive dependency reproducibility. With uv installed, sync the exact locked environment:
+Use Python 3.14.6 exactly. The `.python-version` file pins uv to that interpreter. The project commits `uv.lock` for transitive dependency reproducibility. With uv installed, sync the exact locked environment:
 
 ```powershell
-uv sync --extra dev
+uv sync --extra dev --extra ui
 ```
 
 Alternatively, install the exact direct versions declared by `pyproject.toml` with pip:
 
 ```powershell
-py -3.12 -m venv .venv
+py -3.14 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
-python -m pip install -e ".[dev]"
+python -m pip install -e ".[dev,ui]"
 ```
 
 Direct project dependencies are pinned in `pyproject.toml`; `uv.lock` pins the complete resolution. Local mode also requires an Ollama server and a tool-capable model such as `llama3.2:3b`. OpenAI-compatible mode needs network access and a model that supports tool calling.
@@ -118,6 +119,19 @@ python -m research_agent.main --model llama3.2:3b --wiki-language fa --report-la
 
 Use `--env-file PATH` for another dotenv file, `--ollama-host URL` for local mode, and `--include-metrics` to include execution counters and the stop reason in the JSON output. CLI settings override process environment, which overrides the dotenv file, which overrides defaults.
 
+## Run the Streamlit workspace
+
+The project also includes a polished Streamlit presentation for interactive research. It uses the same presentation runtime as the CLI, so provider setup, search budgets, structured output, uncertainty handling, and source acceptance stay consistent across both interfaces.
+
+Install the UI extra and start the app from the project root:
+
+```powershell
+uv sync --extra ui
+uv run streamlit run src/research_agent/presentation/streamlit_app.py
+```
+
+The workspace lets you choose the Wikipedia edition, report language, model override, and per-run limits. A run displays the answer, numbered findings, source links, evidence assessment, limitations, search queries, and execution counters. If the provider is unavailable, the default demo fallback shows an explicit incomplete preview without inventing research findings; turn it off in the sidebar when provider failures should be surfaced directly.
+
 ## Agent and ReAct lifecycle
 
 The application builds a LangChain `create_agent` with the selected chat model, a registered `StructuredTool`, `ToolStrategy(ResearchReport)`, and `ModelCallLimitMiddleware`. LangChain handles assistant tool-call messages, invokes tools, returns observations, and continues until it produces the structured response or reaches its model-call bound. The application then applies uncertainty policy. A `retrieve_more` response may start another bounded agent cycle with collected search results and suggested queries, subject to the run-wide remaining iteration, search, source, and retrieval-round limits. An outer `asyncio.timeout` covers the complete run.
@@ -152,6 +166,7 @@ An incomplete report can indicate a model-call limit, invalid structured output,
 - [Development guide](docs/development-guide.md)
 - [Testing guide](docs/testing-guide.md)
 - [Configuration reference](docs/configuration.md)
+- [Streamlit UI guide](docs/streamlit-ui.md)
 - [Roadmap](docs/roadmap.md)
 - [Architecture Decision Records](docs/adr/)
 

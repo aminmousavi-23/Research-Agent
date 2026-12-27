@@ -4,7 +4,7 @@
 
 The reference is the read-only `research_agent` repository at `E:\Projects\AI-Projects\research_agent`. Inspection covered its Python package, all tests, README, `pyproject.toml`, `.env.example`, `requirements.txt`, and Git status. The source status at inspection already contained modifications to `.idea/misc.xml` and `.idea/research-agent.iml`; those pre-existing changes are not part of this project and must remain untouched. `.env` was not read.
 
-The repository uses a `src` layout and Python 3.12+, Pydantic 2, HTTPX, and python-dotenv. Its implementation has no agent-framework dependency in its project metadata; the application manually implements the ReAct loop. It has Ollama-native and OpenAI-compatible Chat Completions adapters. Search uses Wikipedia's MediaWiki Action API and returns snippets and article URLs without fetching article pages.
+The repository uses a `src` layout and Python 3.14.6, Pydantic 2, HTTPX, and python-dotenv. Its implementation has no agent-framework dependency in its project metadata; the application manually implements the ReAct loop. It has Ollama-native and OpenAI-compatible Chat Completions adapters. Search uses Wikipedia's MediaWiki Action API and returns snippets and article URLs without fetching article pages.
 
 ## Architecture and responsibilities
 
