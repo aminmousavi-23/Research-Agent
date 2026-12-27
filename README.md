@@ -5,7 +5,8 @@
 **Ask a question. Get a grounded answer with its sources.**
 
 ![Python](https://img.shields.io/badge/Python-3.14-3776AB?logo=python&logoColor=white)
-![LangChain](https://img.shields.io/badge/LangChain-1.7-7c3aed)
+![Ollama](https://img.shields.io/badge/Ollama-local-7c3aed?logo=ollama&logoColor=white)
+![LangChain](https://img.shields.io/badge/LangChain-1.7-0F766E?logo=langchain&logoColor=white)
 ![Streamlit](https://img.shields.io/badge/Streamlit-1.69-FF4B4B?logo=streamlit&logoColor=white)
 
 <img src="docs/images/streamlit-preview.PNG" alt="Research Agent showing an answer with its sources" width="900">
